@@ -1,13 +1,15 @@
-import { Navigator } from './nav.js';
+import { Navigator } from './nav.js?v=trav1';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export const LEVELS = {
-  toddler: { sight: 12, react: 0.7, predict: 0, memory: 2, label: 'Toddler' },
-  kid: { sight: 17, react: 0.45, predict: 0.15, memory: 4, label: 'Kid' },
-  scout: { sight: 22, react: 0.25, predict: 0.4, memory: 6, label: 'Scout' },
-  legend: { sight: 28, react: 0.1, predict: 0.7, memory: 9, label: 'Playground Legend' },
+  // vault / mantle: A* extra cost of hopping an obstacle / climbing a ledge (halved while chasing or fleeing);
+  // slide: chance per think tick of a slide-juke when a seeker is right behind; high: how often wander picks upper levels.
+  toddler: { sight: 12, react: 0.7, predict: 0, memory: 2, vault: Infinity, mantle: Infinity, slide: 0, high: 0, label: 'Toddler' },
+  kid: { sight: 17, react: 0.45, predict: 0.15, memory: 4, vault: 14, mantle: 20, slide: 0.03, high: 0.2, label: 'Kid' },
+  scout: { sight: 22, react: 0.25, predict: 0.4, memory: 6, vault: 5, mantle: 8, slide: 0.08, high: 0.35, label: 'Scout' },
+  legend: { sight: 28, react: 0.1, predict: 0.7, memory: 9, vault: 3, mantle: 5, slide: 0.15, high: 0.45, label: 'Playground Legend' },
 };
 
 // CPU players only react to opponents they can see (range + line of sight) or
@@ -18,6 +20,9 @@ export class Brain {
     this.nav = new Navigator();
     this.mem = null; this.memT = 0; this.spot = 0; this.wander = null; this.wanderT = 0;
     this.fleeT = 0; this.fleeGoal = null; this.juke = Math.random() < 0.35 + this.lv.predict; this.search = []; this.speedMul = 1; this.stand = false;
+    // Traversal requests for the last think: climb is held, jump / slide are one-shots.
+    this.cmd = { climb: false, jump: false, slide: false };
+    this.slideCd = rand(1, 4); this.stuckT = 0; this.urgent = false;
   }
 
   sees(o, range) {
@@ -32,9 +37,29 @@ export class Brain {
     this.speedMul = 1;
     this.stand = false;
     this.wanderT -= dt;
+    this.urgent = false;
+    const cmd = this.cmd, nav = this.nav, lv = this.lv;
+    cmd.climb = cmd.jump = cmd.slide = false;
+    this.slideCd -= dt;
     const goal = this.e.seeker ? this.#seeker(dt) : this.#runner(dt);
-    if (this.stand || !goal) return { x: 0, z: 0 };
-    return this.nav.steer(this.g.world, this.e.pos, goal, dt);
+    if (this.stand || !goal) { this.stuckT = 0; return { x: 0, z: 0 }; }
+    const k = this.urgent ? 0.5 : 1;
+    nav.climb.vault = lv.vault * k; nav.climb.mantle = lv.mantle * k;
+    const dir = nav.steer(this.g.world, this.e.pos, goal, dt);
+    cmd.climb = nav.act === 'climb';
+    cmd.jump = nav.jump;
+    const e = this.e, speed = Math.hypot(e.vel.x, e.vel.z);
+    // Wedged against something while the goal is still far: hop and re-plan.
+    if (speed < 0.6 && dist(e.pos, goal) > 2.5 && !e.frozen) {
+      this.stuckT += dt;
+      if (this.stuckT > 0.6) { this.stuckT = 0; nav.path = []; nav.repath = 0; if (lv.vault < Infinity) cmd.jump = true; }
+    } else this.stuckT = 0;
+    // Slide-juke: a runner with a seeker close behind drops into a slide to change the chase.
+    if (!e.seeker && this.slideCd <= 0 && lv.slide > 0 && speed > 4.6 && this.threatNear) {
+      const t = this.threatNear, tx = t.pos.x - e.pos.x, tz = t.pos.z - e.pos.z, td = Math.hypot(tx, tz);
+      if (td < 4.5 && tx * e.vel.x + tz * e.vel.z < 0 && Math.random() < lv.slide) { cmd.slide = true; this.slideCd = rand(4, 8); }
+    }
+    return dir;
   }
 
   #seeker(dt) {
@@ -47,12 +72,13 @@ export class Brain {
     }
     if (best) {
       this.spot += dt;
-      this.mem = { x: best.pos.x, z: best.pos.z };
+      this.mem = { x: best.pos.x, z: best.pos.z, y: best.pos.y ?? 0 };
       this.memT = lv.memory;
       this.search = [];
       if (this.spot >= lv.react) {
         const lead = lv.predict * Math.min(bd / 6.6, 0.9);
-        return { x: best.pos.x + best.vel.x * lead, z: best.pos.z + best.vel.z * lead, chase: true };
+        this.urgent = true;
+        return { x: best.pos.x + best.vel.x * lead, z: best.pos.z + best.vel.z * lead, y: best.pos.y ?? 0, chase: true };
       }
     } else this.spot = 0;
     if (this.mem) {
@@ -74,7 +100,7 @@ export class Brain {
         let p = { x: f.pos.x + rand(-7, 7), z: f.pos.z + rand(-7, 7) };
         if (!g.world.isOpen(p.x, p.z)) p = g.world.randomOpenPoint();
         this.wander = p;
-      } else this.wander = g.world.randomOpenPoint();
+      } else this.wander = g.world.randomPoint(Math.random, lv.high);
       this.wanderT = rand(4, 8);
     }
     return this.wander;
@@ -83,14 +109,17 @@ export class Brain {
   #runner(dt) {
     const { g, e, lv } = this;
     let threat = null, td = Infinity;
+    this.threatNear = null;
     for (const s of g.entities) {
       if (!s.seeker) continue;
       const d = dist(e.pos, s.pos);
       if (d < td && this.sees(s, lv.sight * 0.8)) { threat = s; td = d; }
     }
     if (threat) {
+      this.threatNear = threat;
       this.spot += dt;
       if (this.spot >= lv.react) {
+        this.urgent = true;
         this.fleeT -= dt;
         if (this.fleeT <= 0 || !this.fleeGoal) { this.fleeGoal = this.#pickFlee(threat); this.fleeT = 0.35; }
         this.holdT = 1.2;
@@ -124,7 +153,7 @@ export class Brain {
     }
     this.speedMul = 0.7;
     if (!this.wander || this.wanderT <= 0 || dist(e.pos, this.wander) < 1.8) {
-      this.wander = g.world.randomOpenPoint();
+      this.wander = g.world.randomPoint(Math.random, lv.high);
       this.wanderT = rand(3, 7);
     }
     return this.wander;

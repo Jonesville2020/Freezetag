@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { Avatar, loadAvatar } from './avatar.js?v=avatar5';
-import { createTitleScene } from './title-scene.js?v=title1';
+import { Avatar, loadAvatar } from './avatar.js?v=trav1';
+import { createTitleScene } from './title-scene.js?v=render2';
 
 const $ = (id) => document.getElementById(id);
 const home = $('home');

@@ -1,4 +1,4 @@
-import { buildProp } from './props.js';
+import { buildProp } from './props.js?v=render2';
 import { ROSTER_BY_ID } from './roster.js?v=avatar5';
 
 // Live 3D backdrop for the title screen: a sunny park where a red seeker chases runners round a

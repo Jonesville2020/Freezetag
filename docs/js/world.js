@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { LAYOUTS } from './maps.js';
-import { buildProp } from './props.js';
+import { buildProp } from './props.js?v=render2';
 import { buildMazeVisuals, grassTexture } from './maze-decor.js?v=maze2';
+import { STAND_H, makePlatform, platformHeight, blocksAt, groundHeight, ceilingAt, fits, STEP_UP } from './heightfield.js?v=trav1';
+import { buildPlatformMeshes } from './platform-meshes.js?v=trav1';
+import { cellStatus, buildNav, findPath } from './navgrid.js?v=trav1';
 
 export const SIZE = 64;
 export const HALF = SIZE / 2;
@@ -49,18 +52,25 @@ export class World {
     for (const [x, z, w, d] of this.layout.walls) {
       this.obstacles.push({
         ...makeRect(x, z, w, d), kind: 'wall', type: 'wall', h: WALL_H, cls: 'tall', soft: false,
-        blocksMove: true, blocksSight: true, traverse: null,
+        blocksMove: true, blocksSight: true, traverse: null, base: 0, top: Infinity, bot: 0, vault: false,
       });
     }
     for (const prop of this.layout.props ?? []) {
-      const h = prop.h ?? 1, cls = classify(h), soft = !!prop.soft;
+      const h = prop.h ?? 1, cls = classify(h), soft = !!prop.soft, base = prop.y ?? 0;
+      const traverse = soft ? null : prop.traverse !== undefined ? prop.traverse : cls === 'low' ? 'vault' : cls === 'mid' ? 'climb' : null;
       this.obstacles.push({
         ...makeRect(prop.x, prop.z, prop.w, prop.d), kind: 'prop', type: prop.type, h, cls, soft, prop,
+        base, top: base + h, bot: base + (prop.under ?? 0), under: prop.under ?? 0,
+        // Low / mid props (and anything the map marks 'vault') can be hopped over.
+        vault: !soft && (traverse === 'vault' || (cls !== 'tall' && h <= 1.1 && Math.min(prop.w, prop.d) <= 1.6)),
         blocksMove: !soft,
         blocksSight: prop.sight ?? (soft || h >= MID_SIGHT_H),
-        traverse: soft ? null : prop.traverse !== undefined ? prop.traverse : cls === 'low' ? 'vault' : cls === 'mid' ? 'climb' : null,
+        traverse,
       });
     }
+    this.half = HALF;
+    this.stepUp = STEP_UP;
+    this.platforms = (this.layout.platforms ?? []).map(makePlatform);
     this.rects = this.obstacles.filter((o) => o.blocksMove); // everything that stops a walking character
     this.wallRects = this.obstacles.filter((o) => o.kind === 'wall');
     this.sightRects = this.obstacles.filter((o) => o.blocksSight);
@@ -71,6 +81,7 @@ export class World {
     this.group = new THREE.Group();
     this.wallMeshes = [];
     this.#buildMeshes();
+    if (this.platforms.length) this.group.add(buildPlatformMeshes(this.platforms, this.layout));
     this.#buildNavGrid();
   }
 
@@ -168,13 +179,13 @@ export class World {
       });
       const decal = new THREE.Mesh(new THREE.PlaneGeometry(z.w, z.d), mat);
       decal.rotation.x = -Math.PI / 2;
-      decal.position.set(z.x, 0.015, z.z);
+      decal.position.set(z.x, 0.065, z.z);
       this.group.add(decal);
     }
     for (const o of this.obstacles) {
       if (o.kind !== 'prop') continue;
       const obj = buildProp(o.prop, L);
-      obj.position.set(o.x, 0, o.z);
+      obj.position.set(o.x, o.base, o.z);
       obj.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
       if (o.cls === 'tall' && !o.soft) {
         // Tall props fade like walls when they block the chase camera; give them private materials.
@@ -189,9 +200,16 @@ export class World {
       }
       this.group.add(obj);
     }
-    for (const dec of this.layout.decor ?? []) {
+    for (const [i, dec] of (this.layout.decor ?? []).entries()) {
       const obj = buildProp(dec, L);
-      obj.position.set(dec.x, 0, dec.z);
+      // Overlapping decor pieces get a distinct 2mm-step height (under the 1cm layer gap) so they never tie in depth.
+      obj.position.set(dec.x, (i % 4) * 0.002, dec.z);
+      // Buildings flush with the perimeter wall would share its plane; pull them 4cm into the arena.
+      if (dec.type === 'building') {
+        const hw = (dec.rot === 90 || dec.rot === 270 ? dec.d : dec.w) / 2, hd = (dec.rot === 90 || dec.rot === 270 ? dec.w : dec.d) / 2;
+        if (Math.abs(Math.abs(dec.x) - hw - HALF) < 0.05) obj.position.x -= Math.sign(dec.x) * 0.04;
+        if (Math.abs(Math.abs(dec.z) - hd - HALF) < 0.05) obj.position.z -= Math.sign(dec.z) * 0.04;
+      }
       this.group.add(obj);
     }
     // Perimeter walls are visual only; resolve() clamps to the arena bounds.
@@ -206,7 +224,7 @@ export class World {
     this.cells = new Map();
     const n = Math.ceil(SIZE / CELL);
     this.cellsN = n;
-    for (const o of this.rects) {
+    for (const o of [...this.rects, ...this.platforms]) {
       const i0 = Math.max(0, Math.floor((o.minX + HALF) / CELL)), i1 = Math.min(n - 1, Math.floor((o.maxX + HALF) / CELL));
       const j0 = Math.max(0, Math.floor((o.minZ + HALF) / CELL)), j1 = Math.min(n - 1, Math.floor((o.maxZ + HALF) / CELL));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -230,10 +248,18 @@ export class World {
     return out;
   }
 
+  // Obstacles and platforms whose broadphase cells touch the circle (x, z, r).
+  nearby(x, z, r) { return this.#nearby(x, z, r); }
+
+  // Support-surface queries for multi-level maps (see heightfield.js for the layout schema).
+  groundHeight(x, z, y = 0) { return groundHeight(this, x, z, y); }
+  ceilingAt(x, z, y = 0) { return ceilingAt(this, x, z, y); }
+  fits(x, z, r, y = 0, h = 1.7) { return fits(this, x, z, r, y, h); }
+
   // Pushes a circle out of solid obstacles and arena bounds. Surfaces only push along their normal, so
   // characters slide along edges. If `out` is given it receives the deepest contact:
   // { depth, nx, nz, obstacle } (obstacle null when there was no contact).
-  resolve(p, r, out) {
+  resolve(p, r, out, y = 0, h = 1.7) {
     if (out) { out.depth = 0; out.nx = 0; out.nz = 0; out.obstacle = null; }
     p.x = Math.max(-HALF + r, Math.min(HALF - r, p.x));
     p.z = Math.max(-HALF + r, Math.min(HALF - r, p.z));
@@ -245,7 +271,7 @@ export class World {
         const cz = Math.max(w.minZ, Math.min(p.z, w.maxZ));
         const dx = p.x - cx, dz = p.z - cz;
         const d2 = dx * dx + dz * dz;
-        if (d2 >= r * r) continue;
+        if (d2 >= r * r || !blocksAt(w, cx, cz, y, h)) continue;
         moved = true;
         let nx, nz, depth;
         if (d2 > 1e-8) {
@@ -271,7 +297,7 @@ export class World {
     // Squeezed between obstacles: pop to the nearest walkable spot rather than staying wedged.
     for (const w of near) {
       const cx = Math.max(w.minX, Math.min(p.x, w.maxX)), cz = Math.max(w.minZ, Math.min(p.z, w.maxZ));
-      if ((p.x - cx) ** 2 + (p.z - cz) ** 2 < (r * 0.5) ** 2) {
+      if ((p.x - cx) ** 2 + (p.z - cz) ** 2 < (r * 0.5) ** 2 && blocksAt(w, cx, cz, y, h)) {
         const s = this.snapOpen(p.x, p.z);
         p.x = s.x; p.z = s.z;
         return;
@@ -301,7 +327,10 @@ export class World {
   // True if the segment a→b crosses an obstacle grown by `pad`.
   // mode 'move': everything solid. 'sight': anything that blocks the view (soft props are skipped when
   // the viewer stands inside them). 'tag': sight blockers except soft ones, so bushes can't make you untaggable.
-  blocked(ax, az, bx, bz, pad = 0, mode = 'move') {
+  // With ay/by (feet heights of both ends) obstacles are compared against the line's height: props lower than
+  // 1 m never block sight, anything overhead is skipped, and platforms above the line (floors) block it.
+  blocked(ax, az, bx, bz, pad = 0, mode = 'move', ay, by) {
+    const tall = ay !== undefined;
     const list = mode === 'sight' ? this.sightRects : mode === 'tag' ? this.tagRects : this.rects;
     const dx = bx - ax, dz = bz - az;
     for (const w of list) {
@@ -314,7 +343,27 @@ export class World {
         t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
         if (t0 > t1) break;
       }
-      if (t0 <= t1) return true;
+      if (t0 <= t1) {
+        if (!tall || w.kind === 'wall' || (!w.base && !w.under)) return true;
+        const fy = ay + (by - ay) * Math.max(0, t0);
+        if (mode === 'move' ? w.top > fy + 0.05 && w.bot < fy + STAND_H : w.top - fy >= 1 && w.bot < fy + 1.7) return true;
+      }
+    }
+    if (tall && this.platforms.length) {
+      for (const p of this.platforms) {
+        let t0 = 0, t1 = 1;
+        for (const [a, d, lo, hi] of [[ax, dx, p.minX - pad, p.maxX + pad], [az, dz, p.minZ - pad, p.maxZ + pad]]) {
+          if (Math.abs(d) < 1e-9) { if (a < lo || a > hi) { t0 = 2; break; } continue; }
+          let ta = (lo - a) / d, tb = (hi - a) / d;
+          if (ta > tb) [ta, tb] = [tb, ta];
+          t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+          if (t0 > t1) break;
+        }
+        if (t0 > t1) continue;
+        const fy = ay + (by - ay) * t0;
+        const surface = platformHeight(p, ax + dx * t0, az + dz * t0);
+        if (mode === 'move' ? surface > fy + STEP_UP && p.bot < fy + STAND_H : surface - fy >= 1.2 && p.bot < fy + 1.7) return true;
+      }
     }
     return false;
   }
@@ -326,9 +375,10 @@ export class World {
     const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz);
     if (l < 0.01) return true;
     const nx = -dz / l * 0.4, nz = dx / l * 0.4;
-    return !this.blocked(a.x, a.z, b.x, b.z, 0, 'sight')
-      || !this.blocked(a.x, a.z, b.x + nx, b.z + nz, 0, 'sight')
-      || !this.blocked(a.x, a.z, b.x - nx, b.z - nz, 0, 'sight');
+    const ay = a.y ?? 0, by = b.y ?? 0;
+    return !this.blocked(a.x, a.z, b.x, b.z, 0, 'sight', ay, by)
+      || !this.blocked(a.x, a.z, b.x + nx, b.z + nz, 0, 'sight', ay, by)
+      || !this.blocked(a.x, a.z, b.x - nx, b.z - nz, 0, 'sight', ay, by);
   }
 
   // Nearest walkable point to (x, z), inside the arena.
@@ -350,12 +400,13 @@ export class World {
       for (const w of this.#nearby(x, z, 0.9)) {
         if (!ok) break;
         const cx = Math.max(w.minX, Math.min(x, w.maxX)), cz = Math.max(w.minZ, Math.min(z, w.maxZ));
-        if ((x - cx) ** 2 + (z - cz) ** 2 < 0.8 * 0.8) ok = false;
+        if ((x - cx) ** 2 + (z - cz) ** 2 < 0.8 * 0.8 && blocksAt(w, cx, cz, 0, STAND_H)) ok = false;
       }
       this.open[j * N + i] = ok ? 1 : 0;
       this.cost[j * N + i] = 1 / this.zoneSlow(x, z);
     }
     this.#prunePockets();
+    this.nav = buildNav(this);
   }
 
   // Flood fill over open cells (same adjacency as A*). Returns the component label per cell and sizes.
@@ -430,60 +481,20 @@ export class World {
     return { x: 0, z: -HALF + 3 };
   }
 
-  // A* over the 8-connected grid; returns world-space waypoints.
-  path(ax, az, bx, bz) {
-    const N = this.N;
-    const [si, sj] = this.nearestOpen(ax, az), [gi, gj] = this.nearestOpen(bx, bz);
-    const start = sj * N + si, goal = gj * N + gi;
-    const g = new Float32Array(N * N).fill(Infinity), from = new Int32Array(N * N).fill(-1);
-    const closed = new Uint8Array(N * N);
-    const heap = [[0, start]];
-    g[start] = 0;
-    const push = (item) => {
-      heap.push(item);
-      let i = heap.length - 1;
-      while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; }
-    };
-    const pop = () => {
-      const top = heap[0], last = heap.pop();
-      if (heap.length) {
-        heap[0] = last;
-        let i = 0;
-        for (;;) {
-          const l = 2 * i + 1, r = l + 1;
-          let m = i;
-          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
-          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
-          if (m === i) break;
-          [heap[m], heap[i]] = [heap[i], heap[m]];
-          i = m;
-        }
-      }
-      return top;
-    };
-    while (heap.length) {
-      const [, cur] = pop();
-      if (closed[cur]) continue;
-      closed[cur] = 1;
-      if (cur === goal) break;
-      const ci = cur % N, cj = (cur / N) | 0;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        if (!di && !dj) continue;
-        const ni = ci + di, nj = cj + dj;
-        if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
-        const n = nj * N + ni;
-        if (!this.open[n] || closed[n]) continue;
-        if (di && dj && (!this.open[cj * N + ni] || !this.open[nj * N + ci])) continue;
-        const cost = g[cur] + (di && dj ? 1.414 : 1) * (this.cost[n] + this.cost[cur]) / 2;
-        if (cost < g[n]) {
-          g[n] = cost; from[n] = cur;
-          push([cost + Math.hypot(gi - ni, gj - nj), n]);
-        }
+  // Random walkable point including upper levels: { x, z, y }.
+  randomPoint(rng = Math.random, upper = 0.35) {
+    const nav = this.nav;
+    if (nav.L > 1 && rng() < upper) {
+      for (let n = 0; n < 60; n++) {
+        const c = Math.floor(rng() * this.N * this.N), s = 1 + Math.floor(rng() * (nav.L - 1));
+        if (nav.open[c * nav.L + s]) return { x: (c % this.N) + 0.5 - HALF, z: ((c / this.N) | 0) + 0.5 - HALF, y: nav.h[c * nav.L + s] };
       }
     }
-    if (from[goal] === -1 && goal !== start) return [];
-    const out = [];
-    for (let c = goal; c !== -1 && c !== start; c = from[c]) out.push({ x: (c % N) + 0.5 - HALF, z: ((c / N) | 0) + 0.5 - HALF });
-    return out.reverse();
+    const p = this.randomOpenPoint(rng);
+    return { x: p.x, z: p.z, y: this.groundHeight(p.x, p.z, 0) };
   }
+
+  // A* over the layered nav graph (see navgrid.js). Returns waypoints { x, z, y, via }, where via is
+  // 'walk' | 'vault' | 'mantle' | 'drop'. opts.vault / opts.mantle are extra edge costs (Infinity disables).
+  path(ax, az, bx, bz, ay = 0, by = 0, opts) { return findPath(this, ax, az, bx, bz, ay, by, opts); }
 }

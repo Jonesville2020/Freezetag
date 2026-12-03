@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Navigator } from './nav.js';
+import { Navigator } from './nav.js?v=trav1';
 
 export const MONSTER_SPEED = 4.9;
 export const MONSTER_DELAY = 12;

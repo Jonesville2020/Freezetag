@@ -32,6 +32,9 @@ Controls (change in Match setup or the pause menu; saved on the device):
 - **Movement: Tap / click to move** — tap or click a spot to walk there. Hold a finger on the screen to keep moving in that direction relative to your character; lift it to stop. Rotate with right-drag (mouse), two-finger drag (touch) or the on-screen ⟲ ⟳ buttons; pinch or wheel to zoom. Keyboard/gamepad still work and cancel the destination.
 - **Camera: Separate** — you steer the camera (it eases behind you when idle; toggle in pause menu). **Camera: Follows your character** — the camera turns whenever your character turns.
 - Wheel, `-`/`=` zoom; Esc/P pause.
+- **Jump / vault / slide / climb** (not in Maze Dash) — Space or gamepad A jumps (coyote 0.1 s, buffer 0.12 s); run at a low/mid prop (≤ 1.1 m) and jump to vault it at full speed, or hold V / gamepad X to vault automatically; jump at a ledge ≤ 1.9 m high to mantle up. Shift / C, gamepad B or right-stick click slides (0.75 s, sprint only, 0.8 s cooldown) under tables and pipes. Touch: JUMP and SLIDE buttons. Split-screen: P1 Space/Shift, P2 Enter/Right Shift, pads A/B. Engine: `traversal.js` (`stepEntity`), `heightfield.js`, `navgrid.js`, procedural poses in `traversal-pose.js`.
+
+Multi-level layouts: `platforms: [{x, z, w, d, top, kind: 'floor'|'ramp'|'stairs', dir: '+x'|'-x'|'+z'|'-z', from, to}]` (top = walkable height; ramps/stairs rise along `dir` from `from` to `to`; keep ramp slope ≤ 0.45 m/m so CPUs can walk it). Props accept `y` (base height), `h`, `under` (clearance you can slide beneath) and `traverse: 'vault'`. Optional `platformTop`/`platformSide` colours. Tall upper-level walls are props with a large `h`.
 
 Vision: walls are taller than characters, so anyone you have no line of sight to is hidden in the arena and on the minimap (frozen runners are always shown on the minimap). Everything is revealed when the round ends.
 

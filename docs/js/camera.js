@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HALF } from './world.js';
+import { HALF } from './world.js?v=trav2';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
@@ -99,13 +99,13 @@ export class ChaseCamera {
     }
 
     // A farther near plane keeps depth precision high, which stops thin floor decals from shimmering.
-    this.camera.near = 0.3;
-    this.camera.far = 150;
+    this.camera.near = 0.5;
+    this.camera.far = 130;
     const la = Math.min(1.6, speed * 0.25);
     const lx = speed > 0.1 ? (vel.x / speed) * la : 0, lz = speed > 0.1 ? (vel.z / speed) * la : 0;
     this.lookAhead.x = damp(this.lookAhead.x, lx, 3, dt);
     this.lookAhead.z = damp(this.lookAhead.z, lz, 3, dt);
-    const goal = new THREE.Vector3(target.x + this.lookAhead.x, 1.25, target.z + this.lookAhead.z);
+    const goal = new THREE.Vector3(target.x + this.lookAhead.x, 1.25 + (this.focusY ?? 0), target.z + this.lookAhead.z);
     if (this.snap) { this.focus.copy(goal); this.snap = false; }
     else {
       this.focus.x = damp(this.focus.x, goal.x, 9, dt);
@@ -148,7 +148,7 @@ export class ChaseCamera {
 
   #fadeWalls(dt, world, target) {
     const cam = this.camera.position;
-    const chest = new THREE.Vector3(target.x, 1.2, target.z);
+    const chest = new THREE.Vector3(target.x, 1.2 + (this.focusY ?? 0), target.z);
     const dir = chest.clone().sub(cam);
     const len = dir.length();
     dir.normalize();

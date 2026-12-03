@@ -7,6 +7,7 @@ import { applyColors } from './avatar-color.js?v=avatar5';
 import { buildHair } from './avatar-hair.js?v=avatar5';
 import { buildTop, buildBottom } from './avatar-clothes.js?v=avatar5';
 import { buildAccessory } from './avatar-accessories.js?v=avatar5';
+import { TraversalPose } from './traversal-pose.js?v=trav1';
 
 const LOCOMOTION = ['Idle_9', 'Walking', 'Running'];
 const WALK_STRIDE = 1.45, RUN_STRIDE = 2.2, MAX_CADENCE = 1.9, FADE_RATE = 9;
@@ -69,6 +70,8 @@ export class Avatar extends Character {
     this.update(0, { x: 0, z: 0 });
     for (const name of LOCOMOTION) this.weights[name] = name === 'Idle_9' ? 1 : 0;
     this.applyWeights(0);
+    this.mixer.update(0);
+    this.traversalPose = new TraversalPose(this); // keeps the Idle pose as its reference
   }
 
   // Seekers always wear red: swaps the registered shirt / trim colours in place.
@@ -149,5 +152,6 @@ export class Avatar extends Character {
     idle.time = (idle.time + dt) % idle.getClip().duration;
     this.applyWeights(dt);
     this.mixer.update(dt);
+    this.traversalPose?.apply(state.traversal, dt);
   }
 }

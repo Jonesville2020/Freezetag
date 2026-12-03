@@ -1,28 +1,29 @@
 import * as THREE from 'three';
-import { World, LAYOUTS, SIZE, HALF } from './world.js?v=maze2';
+import { World, LAYOUTS, SIZE, HALF } from './world.js?v=trav2';
 import { Character, RUNNER_COLORS, SEEKER_COLOR, normalizeAppearance } from './character.js?v=avatar5';
-import { Avatar, loadAvatar } from './avatar.js?v=avatar5';
+import { Avatar, loadAvatar } from './avatar.js?v=trav1';
 import { CharacterStudio } from './studio.js?v=avatar5';
 import { ROSTER, loadAppearance, resolveAppearance, presetOf, assignCpus } from './roster.js?v=avatar5';
 import { NameTag } from './nametag.js?v=avatar5';
-import { ChaseCamera } from './camera.js?v=maze2';
-import { Input } from './input.js?v=controller-menu';
-import { Brain, LEVELS } from './ai.js';
-import { Sfx } from './sfx.js?v=audio2';
+import { ChaseCamera } from './camera.js?v=trav2';
+import { Input } from './input.js?v=trav1';
+import { Brain, LEVELS } from './ai.js?v=trav1';
+import { Sfx } from './sfx.js?v=audio3';
 import { attachUiSounds } from './ui-sounds.js?v=audio1';
 import { matchIntensity } from './music.js?v=audio1';
 import { MenuController } from './menu-controller.js';
-import { Navigator } from './nav.js';
-import { MAX_PLAYERS, keymapFor, playerRects, slotLabels, assignSlot, normalizeSlots } from './splitscreen.js';
+import { Navigator } from './nav.js?v=trav1';
+import { MAX_PLAYERS, keymapFor, playerRects, slotLabels, assignSlot, normalizeSlots } from './splitscreen.js?v=trav1';
 import { createMaze } from './maze-mode.js?v=maze2';
 import { createExitMarker, MAZE_ATMOSPHERE } from './maze-decor.js?v=maze2';
 import { MazeMonster } from './maze-monster.js?v=monster1';
 import { createSeries, startSeriesRound, updateSeries, seriesTag, standings, seriesLeaders } from './modes.js';
 import { holdDirection } from './steering.js';
+import { initMotion, stepEntity, fixup, settle } from './traversal.js?v=trav1';
 
 const $ = (id) => document.getElementById(id);
 const SEEKER_SPEED = 6.6, RUNNER_SPEED = 6.0, RADIUS = 0.45, TAG_RANGE = 1.0;
-const STUMBLE_MUL = 0.6, STUMBLE_TIME = 0.25, STUMBLE_SPEED = 3.2;
+const STUMBLE_MUL = 0.6;
 const THAW_RANGE = 1.8, THAW_TIME = 1.0, GRACE = 1.2, COUNTDOWN = 3;
 
 const renderer = new THREE.WebGLRenderer({ canvas: $('game'), antialias: true });
@@ -65,12 +66,13 @@ function makePane(i) {
   el.className = 'pane';
   el.innerHTML = '<div class="pane-tag"></div><div class="toast pane-toast"></div><canvas class="pane-map" width="160" height="160"></canvas>'
     + '<button class="cam-btn left" aria-label="Rotate camera left">⟲</button><button class="cam-btn right" aria-label="Rotate camera right">⟳</button>'
-    + `<button class="pane-give-up" aria-label="Player ${i + 1} give up maze" hidden>Give up</button>`;
+    + `<button class="pane-give-up" aria-label="Player ${i + 1} give up maze" hidden>Give up</button>`
+    + '<button class="act-btn jump" aria-label="Jump">JUMP</button><button class="act-btn slide" aria-label="Slide">SLIDE</button>';
   $('hud').append(el);
-  return { el, tag: el.children[0], toast: el.children[1], map: el.children[2], left: el.children[3], right: el.children[4], giveUp: el.children[5] };
+  return { el, tag: el.children[0], toast: el.children[1], map: el.children[2], left: el.children[3], right: el.children[4], giveUp: el.children[5], jump: el.children[6], slide: el.children[7] };
 }
 const pool = Array.from({ length: MAX_PLAYERS }, (_, index) => {
-  const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 200);
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 130);
   const [stickEl, knobEl] = makeStick(index);
   const mark = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.5, 32),
     new THREE.MeshBasicMaterial({ color: PLAYER_COLORS[index], transparent: true, opacity: 0.9, depthWrite: false }));
@@ -87,6 +89,7 @@ const pool = Array.from({ length: MAX_PLAYERS }, (_, index) => {
     btn.addEventListener('pointerdown', (e) => { btn.setPointerCapture(e.pointerId); p.input.hold(act, true); });
     for (const t of ['pointerup', 'pointercancel']) btn.addEventListener(t, () => p.input.hold(act, false));
   }
+  for (const [btn, act] of [[p.pane.jump, 'jump'], [p.pane.slide, 'slide']]) btn.addEventListener('pointerdown', () => p.input.press(act));
   p.pane.giveUp.addEventListener('click', () => giveUp(p.ent));
   return p;
 });
@@ -108,7 +111,8 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 120 });
 sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.03;
+sun.shadow.normalBias = 0.05;
+sun.shadow.radius = 2;
 scene.add(sun);
 
 // Position every active player's viewport, camera aspect, touch region and HUD pane.
@@ -205,6 +209,7 @@ function startMatch(config, avatarAsset = null) {
     ...config, mode, roles, players: count,
     seekers: mode === 'maze' ? 0 : mode === 'tag' || mode === 'outbreak' ? 1 : Math.max(config.seekers, humanSeekers),
     runners: mode === 'maze' ? count : Math.max(config.runners, count - humanSeekers),
+    traversal: mode !== 'maze', // jump / vault / slide are off in Maze Dash
   };
   setPlayers(count);
   game.maze = mode === 'maze' ? createMaze(config.mazeSize === 5 ? 5 : 7) : null;
@@ -245,6 +250,8 @@ function startMatch(config, avatarAsset = null) {
       char, frozen: false, thaw: 0, grace: 0, brain: null, reach: 0,
       name: human ? presetOf(appearance)?.name ?? `P${playerIndex + 1}` : cpu.name,
     };
+    initMotion(e);
+    settle(e, game.world);
     e.runnerColor = human || !seeker ? char.mats.shirt.color.getHex() : RUNNER_COLORS[e.id % RUNNER_COLORS.length];
     e.tag = new NameTag(e.name);
     e.tag.setSeeker(seeker);
@@ -322,6 +329,7 @@ function startMatch(config, avatarAsset = null) {
   $('result').hidden = true;
   $('paused').hidden = true;
   document.body.classList.add('in-game');
+  document.body.classList.toggle('no-traversal', mode === 'maze');
   $('role-label').textContent = humanSeeker ? 'SEEKER' : 'RUNNER';
   $('objective').textContent = mode === 'maze' ? 'Find the exit! A fast monster with a short reach starts hunting after 12 seconds — dodge past it.'
     : mode === 'tag' ? 'Pass IT on contact. Lowest total IT time wins after 5 rounds.'
@@ -343,15 +351,15 @@ function toast(msg, ms = 1800, ent = null) {
   t._timer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
-function burst(x, z, color = 0x9eefff, seenBy = players.map(() => true), count = 14) {
+function burst(x, z, color = 0x9eefff, seenBy = players.map(() => true), count = 14, y = 0.9) {
   const geom = new THREE.TetrahedronGeometry(0.11);
   geom.userData = {};
   for (let i = 0; i < count; i++) {
     const m = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({ color, transparent: true }));
     m.userData.shared = true;
-    m.position.set(x, 0.9, z);
+    m.position.set(x, y, z);
     const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 3;
-    game.particles.push({ m, seenBy, vx: Math.cos(a) * s, vy: 2 + Math.random() * 3, vz: Math.sin(a) * s, life: 0.7 });
+    game.particles.push({ m, seenBy, floor: y < 0.5 ? y : undefined, vx: Math.cos(a) * s, vy: 2 + Math.random() * 3, vz: Math.sin(a) * s, life: 0.7 });
     game.matchGroup.add(m);
   }
 }
@@ -361,7 +369,7 @@ function updateParticles(dt) {
     p.life -= dt;
     if (p.life <= 0) { game.matchGroup.remove(p.m); p.m.material.dispose(); return false; }
     p.vy -= 12 * dt;
-    p.m.position.x += p.vx * dt; p.m.position.y = Math.max(0.05, p.m.position.y + p.vy * dt); p.m.position.z += p.vz * dt;
+    p.m.position.x += p.vx * dt; p.m.position.y = Math.max(p.floor ?? 0.05, p.m.position.y + p.vy * dt); p.m.position.z += p.vz * dt;
     p.m.rotation.x += 6 * dt; p.m.rotation.y += 5 * dt;
     p.m.material.opacity = Math.min(1, p.life * 2);
     return true;
@@ -384,6 +392,20 @@ function playerDirection(e) {
 }
 
 // ---- simulation ---------------------------------------------------------------
+function handleMotionEvents(e, events) {
+  let seen = null;
+  for (const ev of events) {
+    if (ev.type === 'scriptEnd' || ev.type === 'slideEnd') continue;
+    seen ??= seenByAll(e);
+    if (!seen.some(Boolean)) return;
+    if (ev.type === 'jump') sfx.jump(e.pos);
+    else if (ev.type === 'land') { sfx.land(e.pos, ev.hard); if (ev.fall > 0.6) burst(e.pos.x, e.pos.z, 0xd9c7a6, seen, ev.hard ? 6 : 3, e.y + 0.08); }
+    else if (ev.type === 'vault' || ev.type === 'mantle') sfx.vault(e.pos);
+    else if (ev.type === 'slide') sfx.slide(e.pos);
+    else if (ev.type === 'stumble') { burst(e.pos.x - ev.nx * RADIUS, e.pos.z - ev.nz * RADIUS, 0xd9c7a6, seen, 4); sfx.stumble(e.pos); }
+  }
+}
+
 function step(dt) {
   const { world, entities, config } = game;
   if (game.countdown > 0) {
@@ -417,25 +439,31 @@ function step(dt) {
         if (e.think <= 0 || !e.lastDir) {
           e.lastDir = e.brain.think(0.1 + Math.max(0, -e.think));
           e.lastMul = e.brain.speedMul;
+          const bc = e.brain.cmd;
+          e.cpuJump ||= bc.jump; e.cpuSlide ||= bc.slide; e.cpuClimb = bc.climb;
           e.think = 0.1;
         }
         dir = { ...e.lastDir, mag: Math.hypot(e.lastDir.x, e.lastDir.z) };
         mul = e.lastMul ?? 1;
       }
     }
-    e.stumble = Math.max(0, (e.stumble ?? 0) - dt);
-    e.stumbleCool = Math.max(0, (e.stumbleCool ?? 0) - dt);
     const zoneTarget = world.zoneSlow(e.pos.x, e.pos.z);
     e.zoneMul = (e.zoneMul ?? 1) + (zoneTarget - (e.zoneMul ?? 1)) * (1 - Math.exp(-8 * dt));
     mul *= e.zoneMul * (e.stumble > 0 ? STUMBLE_MUL : 1);
-    const top = (e.seeker ? SEEKER_SPEED : RUNNER_SPEED) * mul;
-    const tvx = dir.x * top * (dir.mag > 1 ? 1 : dir.mag), tvz = dir.z * top * (dir.mag > 1 ? 1 : dir.mag);
-    // Acceleration is higher when braking or reversing so stops feel crisp.
-    const along = e.vel.x * tvx + e.vel.z * tvz;
-    const rate = (along < 0 || dir.mag === 0 ? 55 : 32) * dt;
-    const dx = tvx - e.vel.x, dz = tvz - e.vel.z, dl = Math.hypot(dx, dz);
-    if (dl > rate) { e.vel.x += (dx / dl) * rate; e.vel.z += (dz / dl) * rate; } else { e.vel.x = tvx; e.vel.z = tvz; }
-    e.pos.x += e.vel.x * dt; e.pos.z += e.vel.z * dt;
+    const cmd = e.cmd ??= {};
+    const trav = config.traversal !== false && !e.frozen && !e.escaped && !e.gaveUp && !e.caught;
+    cmd.x = dir.x; cmd.z = dir.z; cmd.mag = dir.mag; cmd.speed = (e.seeker ? SEEKER_SPEED : RUNNER_SPEED) * mul;
+    cmd.traversal = trav;
+    cmd.jump = trav && !!(e.human ? e.jumpQ : e.cpuJump); cmd.slide = trav && !!(e.human ? e.slideQ : e.cpuSlide);
+    cmd.climb = trav && !!(e.human ? e.climbHeld : e.cpuClimb);
+    e.jumpQ = e.slideQ = e.cpuJump = e.cpuSlide = false;
+    cmd.faceX = Math.sin(e.char.yaw); cmd.faceZ = Math.cos(e.char.yaw);
+    const events = stepEntity(e, cmd, world, dt);
+    if (events.length) handleMotionEvents(e, events);
+    if (e.sliding) {
+      e.dust = (e.dust ?? 0) - dt;
+      if (e.dust <= 0) { e.dust = 0.08; const seen = seenByAll(e); if (seen.some(Boolean)) burst(e.pos.x, e.pos.z, 0xd9c7a6, seen, 2, e.y + 0.08); }
+    }
     if (zoneTarget < 0.95 && !e.inZone) sfx.splash(e.pos);
     e.inZone = zoneTarget < 0.95;
     if (e.human && e === players[0].ent && players.length === 1 && !e.frozen) sfx.footstep(Math.hypot(e.vel.x, e.vel.z), dt);
@@ -444,6 +472,7 @@ function step(dt) {
   // Soft separation so characters do not stack.
   for (let i = 0; i < entities.length; i++) for (let j = i + 1; j < entities.length; j++) {
     const a = entities[i], b = entities[j];
+    if (Math.abs(a.y - b.y) > 1) continue;
     const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz);
     if (d > 0 && d < RADIUS * 1.6 && !(a.seeker !== b.seeker && !a.frozen && !b.frozen)) {
       const push = (RADIUS * 1.6 - d) * 0.5;
@@ -452,21 +481,7 @@ function step(dt) {
       b.pos.x += (dx / d) * push * 2 * bw / tw; b.pos.z += (dz / d) * push * 2 * bw / tw;
     }
   }
-  const contact = {};
-  for (const e of entities) {
-    world.resolve(e.pos, RADIUS, contact);
-    if (!contact.obstacle || contact.depth < 0.01) continue;
-    // Walls only slide; running into a solid prop head-on at speed makes you stumble briefly.
-    const into = -(e.vel.x * contact.nx + e.vel.z * contact.nz);
-    if (into <= 0) continue;
-    if (contact.obstacle.kind === 'prop' && into > STUMBLE_SPEED && !e.stumble && !e.stumbleCool && !e.frozen) {
-      e.stumble = STUMBLE_TIME;
-      e.stumbleCool = STUMBLE_TIME + 0.5;
-      const seen = seenByAll(e);
-      if (seen.some(Boolean)) { burst(e.pos.x - contact.nx * RADIUS, e.pos.z - contact.nz * RADIUS, 0xd9c7a6, seen, 4); sfx.stumble(e.pos); }
-    }
-    e.vel.x += contact.nx * into; e.vel.z += contact.nz * into;
-  }
+  for (const e of entities) fixup(e, world);
 
   if (game.maze) {
     for (const e of entities) {
@@ -496,7 +511,7 @@ function step(dt) {
       for (const r of entities) {
         if (!s.seeker || s.frozen) break;
         if (r.seeker || r.frozen || r.grace > 0) continue;
-        if (dist(s, r) < TAG_RANGE && !world.blocked(s.pos.x, s.pos.z, r.pos.x, r.pos.z, 0, 'tag')) {
+        if (dist(s, r) < TAG_RANGE - (r.sliding ? 0.2 : 0) && Math.abs(s.y - r.y) < 1.2 && !world.blocked(s.pos.x, s.pos.z, r.pos.x, r.pos.z, 0, 'tag', s.y, r.y)) {
           if (game.series && seriesTag(game.series, s, r)) {
             r.vel.x = r.vel.z = 0;
             updateRoleAppearance(s);
@@ -777,30 +792,37 @@ function render(dt, cam) {
   for (const e of entities) {
     const nearTarget = e.seeker && !e.frozen && entities.some((r) => !r.seeker && !r.frozen && r.grace <= 0 && dist(e, r) < 2.4);
     e.seenBy = seenByAll(e);
-    e.char.group.position.set(e.pos.x, 0, e.pos.z);
+    // Smoothed display height: steps and ramps ease in, jumps and scripted moves follow the sim exactly.
+    e.dy = e.dy === undefined || !e.grounded || e.m.script || Math.abs(e.y - e.dy) > 0.6 ? e.y : e.dy + (e.y - e.dy) * (1 - Math.exp(-30 * dt));
+    e.char.group.position.set(e.pos.x, e.dy, e.pos.z);
     const celebrating = game.state === 'ended' && e.joyTarget;
     e.char.setSeeker(e.seeker);
     e.tag.setSeeker(e.seeker);
     // Characters nobody can see skip their animation work.
     if (celebrating || e.human || e.seenBy.includes(true)) {
-      e.char.update(dt, e.vel, { frozen: e.frozen && game.state !== 'ended', caught: e.caught, thaw: e.thaw, reach: nearTarget && game.countdown <= 0 ? 1 : 0, joy: celebrating ? 1 : 0 });
+      e.char.update(dt, e.vel, { frozen: e.frozen && game.state !== 'ended', caught: e.caught, thaw: e.thaw, reach: nearTarget && game.countdown <= 0 ? 1 : 0, joy: celebrating ? 1 : 0, traversal: e.pose });
     }
-    e.mark.position.set(e.pos.x, 0.03, e.pos.z);
+    const ground = e.grounded && !e.m.script ? e.floorY : world.groundHeight(e.pos.x, e.pos.z, e.y);
+    e.mark.position.set(e.pos.x, ground + 0.03, e.pos.z);
+    e.mark.scale.setScalar(1 / (1 + Math.max(0, e.dy - ground) * 0.45));
     e.mark.material.opacity = (e.human ? 0.45 + Math.sin(performance.now() / 250) * 0.12 : e.grace > 0 ? 0.6 : 0.22);
     e.thawOn = e.frozen && e.thaw > 0.02;
     e.iceOn = e.frozen && !e.seeker && game.state !== 'ended';
     if (e.iceOn) {
       const crack = e.thaw, shake = crack * 0.03;
-      e.ice.position.set(e.pos.x + (Math.random() - 0.5) * shake, 1.0, e.pos.z + (Math.random() - 0.5) * shake);
+      e.ice.position.set(e.pos.x + (Math.random() - 0.5) * shake, 1.0 + e.dy, e.pos.z + (Math.random() - 0.5) * shake);
       e.ice.material.opacity = 0.42 - crack * 0.2;
     }
-    if (e.thawOn) { e.thawDisc.position.set(e.pos.x, 0.04, e.pos.z); e.thawDisc.scale.setScalar(Math.max(0.05, e.thaw)); }
-    if (e.arrow) e.arrow.position.set(e.pos.x, 2.5 + Math.sin(performance.now() / 280) * 0.12, e.pos.z);
+    if (e.thawOn) { e.thawDisc.position.set(e.pos.x, ground + 0.04, e.pos.z); e.thawDisc.scale.setScalar(Math.max(0.05, e.thaw)); }
+    if (e.arrow) e.arrow.position.set(e.pos.x, e.dy + 2.5 + Math.sin(performance.now() / 280) * 0.12, e.pos.z);
     e.blink = e.grace > 0 ? Math.floor(performance.now() / 90) % 2 === 0 : true;
   }
   updateParticles(dt);
   game.maze?.marker.userData.update?.(dt);
-  if (cam) for (const p of players) if (p.ent) p.rig.update(dt, p.ent.pos, p.ent.vel, p.ent.char.yaw, world);
+  if (cam) for (const p of players) if (p.ent) {
+    p.rig.focusY = p.ent.floorY + (p.ent.dy - p.ent.floorY) * 0.4; // jumps lift the view only a little
+    p.rig.update(dt, p.ent.pos, p.ent.vel, p.ent.char.yaw, world);
+  }
   drawViews();
 }
 
@@ -911,7 +933,10 @@ function frame(now) {
     });
   }
   if (game.state === 'playing') {
-    players.forEach((p, i) => { polls[i].world = tapControl(p, polls[i], dt); p.ent.inputCache = polls[i]; });
+    players.forEach((p, i) => { polls[i].world = tapControl(p, polls[i], dt);
+      p.ent.inputCache = polls[i];
+      p.ent.jumpQ ||= polls[i].jump; p.ent.slideQ ||= polls[i].slide; p.ent.climbHeld = polls[i].climb;
+    });
     acc += dt;
     while (acc >= 1 / 60) { step(1 / 60); acc -= 1 / 60; if (game.state !== 'playing') break; }
     updateHud();
@@ -1003,10 +1028,10 @@ $('auto-cam').addEventListener('click', (e) => {
 });
 
 const HINTS = {
-  direct: { separate: 'WASD move · drag / Q E look · wheel zoom · Esc pause', follow: 'WASD move · camera turns with you · wheel zoom · Esc pause' },
-  tap: { separate: 'Click to move (hold to steer) · right-drag / Q E look · wheel zoom · Esc pause', follow: 'Click to move (hold to steer) · camera turns with you · Esc pause' },
+  direct: { separate: 'WASD move · Space jump · Shift slide · vault by running at low obstacles · drag / Q E look · Esc pause', follow: 'WASD move · Space jump · Shift slide · vault by running at low obstacles · camera turns with you · Esc pause' },
+  tap: { separate: 'Click to move (hold to steer) · Space jump · Shift slide · right-drag / Q E look · Esc pause', follow: 'Click to move (hold to steer) · Space jump · Shift slide · camera turns with you · Esc pause' },
 };
-const SPLIT_HINT = 'P1 WASD + Q E · P2 arrows + , . · P3/P4 controllers (pads go to P3, P4, then P1, P2) · each player can also touch their own screen · Esc / Start pause';
+const SPLIT_HINT = 'P1 WASD + Q E · Space jump · Shift slide · P2 arrows + , . · Enter jump · Right Shift slide · P3/P4 controllers (pads go to P3, P4, then P1, P2) · each player can also touch their own screen · Esc / Start pause';
 const uiCount = () => (game.state === 'menu' ? +$('opt-players').value : players.length);
 const keyHint = (i, n) => (n === 1 ? '' : i === 0 ? 'WASD' : i === 1 ? 'Arrows' : 'Controller');
 
@@ -1178,6 +1203,7 @@ for (const [id, act] of [['cam-left', 'yawL'], ['cam-right', 'yawR']]) {
   b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); input.hold(act, true); });
   for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, () => input.hold(act, false));
 }
+for (const [id, act] of [['btn-jump', 'jump'], ['btn-slide', 'slide']]) $(id).addEventListener('pointerdown', () => input.press(act));
 attachUiSounds(sfx);
 applySettings();
 updateModeOptions();
@@ -1240,7 +1266,7 @@ function toMenu() {
   setPlayers(1);
   applySettings();
   $('home').hidden = false; $('menu').hidden = true; $('result').hidden = true; $('paused').hidden = true; $('audio-settings').hidden = true;
-  document.body.classList.remove('in-game');
+  document.body.classList.remove('in-game', 'no-traversal');
   $('quick-play').focus();
 }
 function toHome() {

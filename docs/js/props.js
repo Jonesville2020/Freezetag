@@ -161,7 +161,7 @@ class Builder {
     m.position.set(x, y, z);
     if (o.rx || o.ry || o.rz) m.rotation.set(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0);
     m.castShadow = o.cast ?? true;
-    m.receiveShadow = true;
+    m.receiveShadow = o.recv ?? true;
     m.userData.shared = true;
     (o.to ?? this.g).add(m);
     return m;
@@ -784,39 +784,40 @@ const B = {
 };
 
 // Decor-only builders. w/d = bounds.
-const FLAT = 0.025;
-const flat = (b, w, d, x, z, c, off = 1, y = FLAT) => b.box(w, 0.01, d, x, y, z, c, { cast: false, offset: off });
+// Decal stack: level 0 sits on the floor, each level above is 1cm higher with a stronger depth offset, so overlapping layers never tie in depth.
+const FLAT = 0.02;
+const flat = (b, w, d, x, z, c, lvl = 0) => b.box(w, 0.01, d, x, FLAT + lvl * 0.01, z, c, { cast: false, recv: false, offset: 1 + lvl * 1.5 });
 
 const D = {
   roadLine(b, w, d) {
     const long = w >= d, len = long ? w : d, col = b.prop.colour ?? 0xf0f0d7, dash = b.prop.dash;
-    if (!dash) return flat(b, w, d, 0, 0, col);
+    if (!dash) return flat(b, w, d, 0, 0, col, 1);
     const n = Math.floor((len + dash) / (dash * 2));
     for (let i = 0; i < n; i++) {
       const a = -len / 2 + dash / 2 + i * dash * 2;
-      if (long) flat(b, dash, d, a, 0, col); else flat(b, w, dash, 0, a, col);
+      if (long) flat(b, dash, d, a, 0, col, 1); else flat(b, w, dash, 0, a, col, 1);
     }
   },
   crosswalk(b, w, d) {
     const long = w >= d, len = long ? w : d, span = long ? d : w, n = Math.floor(len / 0.7);
     for (let i = 0; i < n; i++) {
       const a = -len / 2 + (len / n) * (i + 0.5);
-      if (long) flat(b, 0.38, span, a, 0, 0xf4f1e4); else flat(b, span, 0.38, 0, a, 0xf4f1e4);
+      if (long) flat(b, 0.38, span, a, 0, 0xf4f1e4, 1); else flat(b, span, 0.38, 0, a, 0xf4f1e4, 1);
     }
   },
   hazard(b, w, d) {
     const long = w >= d, len = long ? w : d, span = long ? d : w, n = Math.floor(len / 0.5);
-    flat(b, w, d, 0, 0, 0x30333a);
+    flat(b, w, d, 0, 0, 0x30333a, 1);
     for (let i = 0; i < n; i += 2) {
       const a = -len / 2 + (len / n) * (i + 0.5);
-      if (long) flat(b, len / n, span, a, 0, 0xf2c14e, 1.5); else flat(b, span, len / n, 0, a, 0xf2c14e, 1.5);
+      if (long) flat(b, len / n, span, a, 0, 0xf2c14e, 2); else flat(b, span, len / n, 0, a, 0xf2c14e, 2);
     }
   },
   pavers(b, w, d) {
     const base = b.prop.colour ?? tint(b.pal.stone, 1.06), step = b.prop.cell ?? 1.5;
     flat(b, w, d, 0, 0, base);
-    for (let x = -w / 2 + step; x < w / 2 - 0.1; x += step) flat(b, 0.04, d, x, 0, tint(base, 0.82), 1.5);
-    for (let z = -d / 2 + step; z < d / 2 - 0.1; z += step) flat(b, w, 0.04, 0, z, tint(base, 0.82), 1.5);
+    for (let x = -w / 2 + step; x < w / 2 - 0.1; x += step) flat(b, 0.04, d, x, 0, tint(base, 0.82), 1);
+    for (let z = -d / 2 + step; z < d / 2 - 0.1; z += step) flat(b, w, 0.04, 0, z, tint(base, 0.82), 1);
   },
   flowers(b, w, d) {
     const n = Math.min(18, Math.max(4, Math.round(w * d * 3)));
@@ -835,7 +836,7 @@ const D = {
     const cols = [0xd9604c, 0xe8a03a, 0xf0c64a, 0xb5472f];
     for (let i = 0; i < 22; i++) {
       const a = hash(i, 1, b.v) * Math.PI * 2, r = Math.sqrt(hash(i, 2, b.v)) * 0.4;
-      b.box(0.28, 0.01, 0.2, Math.cos(a) * w * r, FLAT + 0.012, Math.sin(a) * d * r, cols[i % 4], { cast: false, ry: hash(i, 3, b.v) * 3, offset: 2 });
+      b.box(0.28, 0.01, 0.2, Math.cos(a) * w * r, FLAT + 0.03, Math.sin(a) * d * r, cols[i % 4], { cast: false, recv: false, ry: hash(i, 3, b.v) * 3, offset: 6 });
     }
   },
   sandbox(b, w, d) {
@@ -877,13 +878,13 @@ const D = {
     const cols = Math.max(2, Math.floor(w / 2.4)), rows = Math.max(1, Math.floor((h - 1.5) / 2.2));
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const lit = hash(c, r, b.v) > 0.75;
-      b.box(w / cols * 0.5, 1.0, 0.1, -w / 2 + (c + 0.5) * w / cols, 1.5 + r * 2.2, d / 2, lit ? 0xffe9a8 : 0x4a5d70, { cast: false, emissive: lit ? 0x6a5a20 : undefined });
+      b.box(w / cols * 0.5, 1.0, 0.1, -w / 2 + (c + 0.5) * w / cols, 1.5 + r * 2.2, d / 2, lit ? 0xffe9a8 : 0x4a5d70, { cast: false, recv: false, emissive: lit ? 0x6a5a20 : undefined });
     }
   },
   water(b, w, d) {
     b.box(w, 0.02, d, 0, -0.02, 0, b.prop.colour ?? b.pal.water, { cast: false, rough: 0.2, metal: 0.1, emissive: 0x10303f });
     const n = Math.floor(w / 5);
-    for (let i = 0; i < n; i++) b.box(2.2, 0.01, 0.06, -w / 2 + (i + 0.5) * 5 + hash(i, 1), 0.0, (hash(i, 2) - 0.5) * (d - 1), 0xdff4fb, { cast: false, opacity: 0.55 });
+    for (let i = 0; i < n; i++) b.box(2.2, 0.01, 0.06, -w / 2 + (i + 0.5) * 5 + hash(i, 1), 0.0, (hash(i, 2) - 0.5) * (d - 1), 0xdff4fb, { cast: false, recv: false, offset: 1, opacity: 0.55 });
   },
   crane(b, w, d, h) {
     const col = b.pal.paint[2];
@@ -899,10 +900,53 @@ const D = {
 function patch(b, w, d, base, dark, light, kind) {
   const blobs = [[0, 0, 0.5, 0.5], [-0.25, 0.1, 0.3, 0.36], [0.26, -0.1, 0.3, 0.38], [0.05, 0.3, 0.28, 0.2], [-0.05, -0.3, 0.3, 0.2]];
   const shiny = kind === 'water';
-  const mat = { cast: false, seg: 18, offset: 2, rough: shiny ? 0.12 : 0.95, metal: shiny ? 0.15 : 0.02 };
-  blobs.forEach(([ox, oz, rx, rz], i) => b.cyl(w * rx, 0.01, d * rz, w * ox, FLAT + i * 0.001, d * oz, i % 2 ? dark : base, mat));
-  if (shiny) b.cyl(w * 0.2, 0.012, d * 0.14, -w * 0.08, FLAT + 0.01, -d * 0.06, light, { ...mat, opacity: 0.6, emissive: 0x20607a });
-  else if (kind !== 'leaf') for (let i = 0; i < 4; i++) b.sph(w * 0.05, 0.02, d * 0.05, (hash(i, 1, b.v) - 0.5) * w * 0.5, FLAT + 0.01, (hash(i, 2, b.v) - 0.5) * d * 0.5, light, { cast: false });
+  const mat = { cast: false, recv: false, seg: 18, rough: shiny ? 0.12 : 0.95, metal: shiny ? 0.15 : 0.02 };
+  blobs.forEach(([ox, oz, rx, rz], i) => b.cyl(w * rx, 0.01, d * rz, w * ox, FLAT + i * 0.004, d * oz, i % 2 ? dark : base, { ...mat, offset: 1 + i }));
+  if (shiny) b.cyl(w * 0.2, 0.012, d * 0.14, -w * 0.08, FLAT + 0.03, -d * 0.06, light, { ...mat, offset: 7, opacity: 0.6, emissive: 0x20607a });
+  else if (kind !== 'leaf') for (let i = 0; i < 4; i++) b.sph(w * 0.05, 0.02, d * 0.05, (hash(i, 1, b.v) - 0.5) * w * 0.5, FLAT + 0.03, (hash(i, 2, b.v) - 0.5) * d * 0.5, light, { cast: false, recv: false, offset: 6 });
+}
+
+// Flush faces of differently coloured boxes (bumpers, lids, stripes, panes sitting in a body's plane) z-fight and flicker.
+// Push the smaller box's face out by 1.5cm so every such pair has a clear depth gap.
+const FACE_GAP = 0.015, FACE_TOL = 0.004;
+const AXES = ['x', 'y', 'z'];
+function separateCoplanar(root) {
+  root.updateMatrixWorld(true);
+  const recs = [];
+  root.traverse((m) => {
+    if (!m.isMesh || m.geometry.type !== 'BoxGeometry' || !m.parent) return;
+    if (m.rotation.x || m.rotation.y || m.rotation.z) return;
+    const axisAligned = (e) => [0, 4, 8].every((i) => [0, 1, 2].filter((k) => Math.abs(e[i + k]) > 1e-6).length === 1);
+    if (!axisAligned(m.matrixWorld.elements) || !axisAligned(m.parent.matrixWorld.elements)) return;
+    recs.push({ m, c: m.material.color.getHex(), tr: !!m.material.transparent });
+  });
+  const box = (r) => { r.m.geometry.computeBoundingBox(); return r.m.geometry.boundingBox.clone().applyMatrix4(r.m.matrixWorld); };
+  const boxes = recs.map(box);
+  const pushed = new Set();
+  const area = (b, ax) => AXES.filter((q) => q !== ax).reduce((s, q) => s * (b.max[q] - b.min[q]), 1);
+  for (let i = 0; i < recs.length; i++) for (let j = i + 1; j < recs.length; j++) {
+    const A = boxes[i], B = boxes[j];
+    if (recs[i].c === recs[j].c && recs[i].tr === recs[j].tr) continue;
+    for (const ax of AXES) for (const side of ['min', 'max']) {
+      if (Math.abs(A[side][ax] - B[side][ax]) > FACE_TOL) continue;
+      if (AXES.filter((q) => q !== ax).some((q) => Math.min(A.max[q], B.max[q]) - Math.max(A.min[q], B.min[q]) <= 0.003)) continue;
+      if (side === 'min' && ax === 'y') continue;
+      const k = area(A, ax) < area(B, ax) ? i : j;
+      const key = `${k}${ax}${side}`;
+      if (pushed.has(key)) continue;
+      pushed.add(key);
+      const m = recs[k].m, e = m.parent.matrixWorld.elements;
+      // Parent-frame axis carrying the world direction of this face.
+      const wi = AXES.indexOf(ax);
+      const a = [0, 1, 2].find((c) => Math.abs(e[c * 4 + wi]) > 0.5);
+      const sg = Math.sign(e[a * 4 + wi]) * (side === 'max' ? 1 : -1);
+      const q = AXES[a];
+      m.scale[q] += FACE_GAP;
+      if (q === 'y') { if (sg < 0) m.position.y -= FACE_GAP; } else m.position[q] += sg * FACE_GAP / 2;
+      m.updateMatrixWorld(true);
+      boxes[k] = box(recs[k]);
+    }
+  }
 }
 
 export function buildProp(prop, layout) {
@@ -916,6 +960,7 @@ export function buildProp(prop, layout) {
   (B[prop.type] ?? D[prop.type])(b, swap ? d : w, swap ? w : d, h);
   b.g.rotation.y = (rot * Math.PI) / 180;
   group.add(b.g);
+  if (!def.decor) separateCoplanar(group);
   group.userData.propType = prop.type;
   return group;
 }

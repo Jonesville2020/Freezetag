@@ -1,4 +1,4 @@
-import { KEYMAPS, padFor, inRect } from './splitscreen.js';
+import { KEYMAPS, padFor, inRect } from './splitscreen.js?v=trav1';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dz = (v, d = 0.15) => (Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d));
@@ -30,12 +30,15 @@ export class Input {
     this.pointers = new Map();
     this.tapQueue = null;
     this.gesture = null;
+    this.edges = new Set(); // one-shot jump / slide presses since the last poll
+    this.padPrev = { jump: false, slide: false };
     this.onPause = () => {};
 
     addEventListener('keydown', (e) => {
       if (!this.enabled || e.target.closest?.('input,select,textarea')) return;
       if (this.handlesPause && ['Escape', 'KeyP'].includes(e.code) && !e.repeat) this.onPause();
       this.keys.add(e.code);
+      if (!e.repeat) for (const a of ['jump', 'slide']) if (this.keymap[a]?.includes(e.code)) this.edges.add(a);
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -54,9 +57,12 @@ export class Input {
   }
 
   // Virtual action buttons (on-screen camera turn buttons).
+  // One-shot virtual press (touch jump / slide buttons).
+  press(action) { this.edges.add(action); }
+
   hold(action, on) { on ? this.held.add(action) : this.held.delete(action); }
 
-  #act(a) { return this.held.has(a) || this.keymap[a].some((c) => this.keys.has(c)); }
+  #act(a) { return this.held.has(a) || this.keymap[a]?.some((c) => this.keys.has(c)); }
 
   setScheme(s) {
     this.scheme = s;
@@ -66,6 +72,7 @@ export class Input {
   releaseAll() {
     this.keys.clear();
     this.held.clear();
+    this.edges?.clear();
     this.pointers.clear();
     this.gesture = null;
     this.tapQueue = null;
@@ -171,6 +178,7 @@ export class Input {
     this.zoomDelta = 0;
     zoom += (a('zoomOut') - a('zoomIn')) * 8 * dt;
 
+    let climbPad = false;
     const pad = padFor(navigator.getGamepads?.(), this.slot, this.count);
     if (pad) {
       x += dz(pad.axes[0] ?? 0) + ((pad.buttons[15]?.pressed ? 1 : 0) - (pad.buttons[14]?.pressed ? 1 : 0));
@@ -181,7 +189,13 @@ export class Input {
       const start = !!pad.buttons[9]?.pressed;
       if (start && !this.padStart && allowPause) this.onPause();
       this.padStart = start;
-    } else this.padStart = false;
+      // A jumps, B (or a right-stick click) slides, X holds the vault key.
+      const jumpPad = !!pad.buttons[0]?.pressed, slidePad = !!(pad.buttons[1]?.pressed || pad.buttons[11]?.pressed);
+      if (jumpPad && !this.padPrev.jump) this.edges.add('jump');
+      if (slidePad && !this.padPrev.slide) this.edges.add('slide');
+      this.padPrev.jump = jumpPad; this.padPrev.slide = slidePad;
+      climbPad = !!pad.buttons[2]?.pressed;
+    } else { this.padStart = false; this.padPrev.jump = this.padPrev.slide = false; }
     const len = Math.hypot(x, y);
     if (len > 1) { x /= len; y /= len; }
 
@@ -194,6 +208,8 @@ export class Input {
     const tap = this.tapQueue;
     this.tapQueue = null;
     const touching = [...this.pointers.values()].some((p) => p.touch && (p.role === 'pending' || p.role === 'aim' || p.role === 'gesture'));
-    return { move: { x: clamp(x, -1, 1), y: clamp(y, -1, 1) }, yaw, pitch, zoom, aim, tap, touching };
+    const jump = this.edges.has('jump'), slide = this.edges.has('slide');
+    this.edges.clear();
+    return { move: { x: clamp(x, -1, 1), y: clamp(y, -1, 1) }, yaw, pitch, zoom, aim, tap, touching, jump, slide, climb: climbPad || this.#act('vault') };
   }
 }

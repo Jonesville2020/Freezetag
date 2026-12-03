@@ -206,6 +206,29 @@ export class Sfx {
     this.#noise(v.out, v.t, { dur: 0.12, type: 'lowpass', f: 600, to: 200, vol: 0.14 });
     this.#tone(v.out, v.t, { f: 110, to: 55, dur: 0.14, vol: 0.18 });
   }
+  jump(at) {
+    const v = this.#voice('jump', { gap: 0.15, at, dur: 0.2, prio: 0, vol: 0.8 });
+    if (!v) return;
+    this.#tone(v.out, v.t, { f: 260, to: 520, dur: 0.1, type: 'triangle', vol: 0.06 });
+    this.#noise(v.out, v.t, { dur: 0.08, type: 'lowpass', f: 700, to: 300, vol: 0.05 });
+  }
+  land(at, hard = false) {
+    const v = this.#voice('land', { gap: 0.2, at, dur: 0.25, prio: 0, vol: hard ? 1 : 0.6 });
+    if (!v) return;
+    this.#noise(v.out, v.t, { dur: hard ? 0.14 : 0.09, type: 'lowpass', f: hard ? 500 : 800, to: 200, vol: hard ? 0.14 : 0.07 });
+    this.#tone(v.out, v.t, { f: hard ? 120 : 160, to: 60, dur: 0.1, vol: hard ? 0.16 : 0.08 });
+  }
+  vault(at) {
+    const v = this.#voice('vault', { gap: 0.3, at, dur: 0.4, prio: 0, vol: 0.8 });
+    if (!v) return;
+    this.#noise(v.out, v.t, { dur: 0.16, type: 'bandpass', f: 500, to: 1400, q: 0.8, vol: 0.07 });
+    this.#tone(v.out, v.t, { f: 200, to: 90, dur: 0.1, vol: 0.1, delay: 0.14 });
+  }
+  slide(at) {
+    const v = this.#voice('slide', { gap: 0.4, at, dur: 0.8, prio: 0, vol: 0.8 });
+    if (!v) return;
+    this.#noise(v.out, v.t, { dur: 0.6, type: 'bandpass', f: 1800, to: 700, q: 0.6, vol: 0.07 });
+  }
   splash(at) {
     const v = this.#voice('splash', { gap: 0.25, at, dur: 0.5, prio: 0 });
     if (!v) return;

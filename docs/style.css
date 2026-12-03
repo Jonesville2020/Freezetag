@@ -53,6 +53,12 @@ button.primary { background:var(--cyan); color:#04202a; border:0; font-weight:80
 .pane-tag { position:absolute; left:8px; top:56px; font-size:12px; letter-spacing:.08em; text-shadow:0 1px 3px #000; }
 .pane .toast { top:30%; font-size:15px; }
 .pane-map { position:absolute; right:8px; bottom:8px; width:96px; height:96px; border-radius:10px; border:1px solid #ffffff33; }
+.act-btn { position:absolute; display:none; pointer-events:auto; touch-action:none; border-radius:50%; padding:0; font-size:12px; font-weight:800; letter-spacing:.04em; background:#0b1320cc; user-select:none; }
+.act-btn.jump { right:20px; bottom:calc(20px + env(safe-area-inset-bottom)); width:64px; height:64px; }
+.act-btn.slide { right:94px; bottom:calc(24px + env(safe-area-inset-bottom)); width:52px; height:52px; font-size:10px; }
+@media (pointer:coarse) { body:not(.split):not(.no-traversal) .hud > .act-btn { display:block; } }
+.pane .act-btn.jump { right:12px; bottom:12px; width:52px; height:52px; } .pane .act-btn.slide { right:70px; bottom:14px; width:44px; height:44px; }
+@media (pointer:coarse) { body.split:not(.no-traversal) .pane .act-btn { display:block; } }
 .pane .cam-btn { bottom:12px; width:44px; height:44px; font-size:20px; }
 .pane .cam-btn.left { right:112px; } .pane .cam-btn.right { right:160px; }
 @media (pointer:coarse) { body.split .pane[data-scheme="tap"][data-camera="separate"] .cam-btn { display:block; } }

@@ -1,4 +1,4 @@
-import { PROP_TYPES } from './props.js';
+import { PROP_TYPES } from './props.js?v=render2';
 
 const CELL = 8;
 const mulberry = (seed) => () => {

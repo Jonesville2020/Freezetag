@@ -1,6 +1,6 @@
 // Arena layouts. See the schema notes in docs/js/world.js and prop builders in docs/js/props.js.
 // Rectangles are centred: [x, z, width, depth] in metres; the arena spans -32..32 on both axes.
-import { PROP_TYPES } from './props.js';
+import { PROP_TYPES } from './props.js?v=render2';
 
 // Prop helper: fills size/height/hints from PROP_TYPES. `rot` (0/90/180/270) is visual and swaps the default footprint.
 function P(type, x, z, o = {}) {

@@ -5,14 +5,17 @@ export const KEYMAPS = {
   solo: {
     left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'],
     yawL: ['KeyQ'], yawR: ['KeyE'], pitchUp: ['KeyR'], pitchDown: ['KeyF'], zoomOut: ['Minus'], zoomIn: ['Equal'],
+    jump: ['Space'], slide: ['ShiftLeft', 'ShiftRight', 'KeyC'], vault: ['KeyV'],
   },
   p1: {
     left: ['KeyA'], right: ['KeyD'], up: ['KeyW'], down: ['KeyS'],
     yawL: ['KeyQ'], yawR: ['KeyE'], pitchUp: ['KeyR'], pitchDown: ['KeyF'], zoomOut: ['Minus'], zoomIn: ['Equal'],
+    jump: ['Space'], slide: ['ShiftLeft', 'KeyC'], vault: ['KeyV'],
   },
   p2: {
     left: ['ArrowLeft'], right: ['ArrowRight'], up: ['ArrowUp'], down: ['ArrowDown'],
     yawL: ['Comma'], yawR: ['Period'], pitchUp: ['Semicolon'], pitchDown: ['Quote'], zoomOut: ['BracketLeft'], zoomIn: ['BracketRight'],
+    jump: ['Enter'], slide: ['ShiftRight'], vault: ['Slash'],
   },
 };
 
