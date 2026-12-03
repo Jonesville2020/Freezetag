@@ -4,6 +4,7 @@ const BACK = /\b(back|close|cancel|quit|exit|home|leave)\b/i;
 
 export function uiSoundFor(el) {
   if (!el || el.disabled) return null;
+  if (el.dataset?.ui) return el.dataset.ui === 'none' ? null : el.dataset.ui;
   if (el.matches?.('input[type="range"]')) return 'tick';
   if (el.matches?.('input[type="checkbox"], input[type="radio"], select')) return 'toggle';
   return BACK.test(`${el.id ?? ''} ${el.getAttribute?.('aria-label') ?? ''} ${el.textContent ?? ''}`.slice(0, 80)) ? 'back' : 'click';

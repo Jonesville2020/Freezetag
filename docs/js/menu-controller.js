@@ -58,7 +58,12 @@ export class MenuController {
     }
     if (index < 0) { controls[0].focus(); return; }
     const el = controls[index];
-    if (left || right) this.adjust(el, right ? 1 : -1);
+    if (left || right) {
+      const direction = right ? 1 : -1;
+      // Controls that are not value inputs (e.g. the title mode tabs) get a bubbling 'menustep' to handle themselves.
+      if (!el.matches?.('select, input[type="range"], input[type="color"]')) el.dispatchEvent?.(new CustomEvent('menustep', { bubbles: true, detail: { direction } }));
+      else this.adjust(el, direction);
+    }
     if (confirm) {
       if (el.tagName === 'SELECT') this.adjust(el, 1);
       else if (el.type === 'color') this.adjust(el, 1);

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b1320">
 <title>Freeze Tag 3D</title>
-<link rel="stylesheet" href="style.css?v=title1">
+<link rel="stylesheet" href="style.css?v=hub6">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
@@ -31,7 +31,6 @@
 <div id="stick" class="stick"><div id="stick-knob"></div></div>
 
 <section id="home" class="card-wrap title-screen" aria-label="Freeze Tag 3D title screen">
-  <div class="title-band-edge" aria-hidden="true"></div>
   <div class="title-band" aria-hidden="true"><div id="title-stage" class="title-stage"></div></div>
   <header class="title-logo">
     <h1 aria-label="Freeze Tag 3D">
@@ -41,19 +40,41 @@
     <span class="logo-badge" aria-hidden="true"><b>3D</b></span>
     <p class="logo-tagline">Chase. Dodge. Freeze everyone!</p>
   </header>
-  <nav class="title-menu" id="title-menu" aria-label="Main menu">
+  <nav class="title-menu" id="title-menu" aria-label="Main menu" hidden>
     <button id="quick-play" class="title-btn">Quick play</button>
     <button id="custom-play" class="title-btn">Start</button>
     <button id="title-studio" class="title-btn">Characters</button>
     <button id="home-settings" class="title-btn">Options</button>
     <button id="title-credits" class="title-btn">Credits</button>
   </nav>
-  <div class="title-status">
+  <div class="title-meta">
+    <div class="title-version">Freeze Tag 3D · v1.0</div>
+    <div class="title-hint"><span>Swipe, ◀ ▶ or D-pad to switch mode</span> <b class="confirm-badge"><i>A</i> CONFIRM</b></div>
     <p class="small audio-status" role="status"></p>
     <p class="small avatar-status" role="status"></p>
   </div>
-  <div class="title-version">Freeze Tag 3D · v1.0</div>
-  <div class="title-hint"><span>Stick / D-pad to move · B to go back</span> <b class="confirm-badge"><i>A</i> CONFIRM</b></div>
+  <div class="title-dock" id="title-dock">
+    <section class="mode-card" id="mode-card" role="tabpanel" aria-labelledby="mode-card-title" data-mode="freeze">
+      <div class="mode-copy">
+        <h2 id="mode-card-title">Freeze Tag</h2>
+        <p id="mode-card-blurb">Tag to freeze runners solid, or thaw your frozen friends.</p>
+      </div>
+      <div class="mode-actions">
+        <button id="mode-play" class="title-btn mode-play" type="button">Play</button>
+        <button id="mode-setup" class="mode-mini" type="button">Setup</button>
+        <button id="mode-quick" class="mode-mini" type="button">Quick play</button>
+      </div>
+    </section>
+    <div class="mode-rail" id="mode-rail" role="tablist" aria-label="Game modes">
+      <button class="mode-chip" role="tab" data-mode="freeze" data-ui="none" aria-selected="true"><i aria-hidden="true">❄</i><span>Freeze Tag</span></button>
+      <button class="mode-chip" role="tab" data-mode="tag" data-ui="none" aria-selected="false"><i aria-hidden="true">⏱</i><span>Timed Tag</span></button>
+      <button class="mode-chip" role="tab" data-mode="outbreak" data-ui="none" aria-selected="false"><i aria-hidden="true">☣</i><span>Freeze Outbreak</span></button>
+      <button class="mode-chip" role="tab" data-mode="maze" data-ui="none" aria-selected="false"><i aria-hidden="true">▦</i><span>Maze Dash</span></button>
+      <button class="mode-chip" role="tab" data-mode="characters" data-ui="none" aria-selected="false"><i aria-hidden="true">☺</i><span>Characters</span></button>
+      <button class="mode-chip" role="tab" data-mode="options" data-ui="none" aria-selected="false"><i aria-hidden="true">⚙</i><span>Options</span></button>
+      <button class="mode-chip" role="tab" data-mode="credits" data-ui="none" aria-selected="false"><i aria-hidden="true">★</i><span>Credits</span></button>
+    </div>
+  </div>
   <div id="credits-panel" class="credits-panel" role="dialog" aria-label="Credits" hidden>
     <div class="credits-card">
       <h2>Credits</h2>
@@ -160,7 +181,7 @@
     <div class="actions"><button id="result-menu" class="secondary">Home menu</button><button id="next-round" class="primary" hidden>Next round →</button><button id="replay" class="primary">Play again →</button></div>
   </div>
 </section>
-<script type="module" src="js/main.js?v=arena2"></script>
-<script type="module" src="js/title-screen.js?v=render2"></script>
+<script type="module" src="js/main.js?v=hub6"></script>
+<script type="module" src="js/title-screen.js?v=hub6"></script>
 </body>
 </html>

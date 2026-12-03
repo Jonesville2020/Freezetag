@@ -339,7 +339,7 @@ export class Sfx {
     this.#note(v.out, v.t, 'bell', 91, 0.5, 0.35);
   }
 
-  // ---- UI: 'hover' | 'click' | 'back' | 'toggle' | 'tick' (pitch in semitones) ---------------
+  // ---- UI: 'hover' | 'click' | 'back' | 'toggle' | 'tick' | 'whoosh' (pitch in semitones) ---------------
   ui(kind, pitch = 0) {
     const v = this.#voice(`ui-${kind}`, { gap: kind === 'tick' ? 0.035 : 0.05, dur: 0.3, vol: 0.9 });
     if (!v) return;
@@ -353,5 +353,9 @@ export class Sfx {
       this.#tone(out, t, { f: 600 * k, dur: 0.06, vol: 0.09 });
       this.#tone(out, t, { f: 900 * k, dur: 0.08, vol: 0.08, delay: 0.05 });
     } else if (kind === 'tick') this.#tone(out, t, { f: 500 * k, dur: 0.03, type: 'triangle', vol: 0.07 });
+    else if (kind === 'whoosh') {
+      this.#noise(out, t, { dur: 0.32, type: 'bandpass', f: 500 * k, to: 2400 * k, q: 0.9, vol: 0.11, attack: 0.08 });
+      this.#tone(out, t, { f: 330 * k, to: 660 * k, dur: 0.18, type: 'triangle', vol: 0.05 });
+    }
   }
 }

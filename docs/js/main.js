@@ -8,10 +8,10 @@ import { NameTag } from './nametag.js?v=avatar5';
 import { ChaseCamera } from './camera.js?v=trav2';
 import { Input } from './input.js?v=trav1';
 import { Brain, LEVELS } from './ai.js?v=trav1';
-import { Sfx } from './sfx.js?v=audio5';
-import { attachUiSounds } from './ui-sounds.js?v=audio1';
+import { Sfx } from './sfx.js?v=hub1';
+import { attachUiSounds } from './ui-sounds.js?v=hub1';
 import { matchIntensity } from './music.js?v=audio1';
-import { MenuController } from './menu-controller.js';
+import { MenuController } from './menu-controller.js?v=hub1';
 import { Navigator } from './nav.js?v=trav1';
 import { MAX_PLAYERS, keymapFor, playerRects, slotLabels, assignSlot, normalizeSlots } from './splitscreen.js?v=trav1';
 import { createMaze } from './maze-mode.js?v=maze2';
@@ -1264,7 +1264,7 @@ function openAudioSettings(from) {
 }
 function closeAudioSettings() {
   $('audio-settings').hidden = true;
-  $(settingsReturn === 'paused' ? 'pause-settings' : 'home-settings').focus();
+  $(settingsReturn === 'paused' ? 'pause-settings' : 'mode-play').focus();
 }
 $('home-settings').addEventListener('click', () => openAudioSettings('home'));
 $('pause-settings').addEventListener('click', () => openAudioSettings('paused'));
@@ -1298,14 +1298,14 @@ function toMenu() {
   applySettings();
   $('home').hidden = false; $('menu').hidden = true; $('result').hidden = true; $('paused').hidden = true; $('audio-settings').hidden = true;
   document.body.classList.remove('in-game', 'no-traversal');
-  $('quick-play').focus();
+  $('mode-play').focus();
 }
 function toHome() {
   matchRequest++;
   setAvatarStatus('');
   $('menu').hidden = true;
   $('home').hidden = false;
-  $('quick-play').focus();
+  $('mode-play').focus();
 }
 
 const menuController = new MenuController({
