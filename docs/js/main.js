@@ -8,7 +8,7 @@ import { NameTag } from './nametag.js?v=avatar5';
 import { ChaseCamera } from './camera.js?v=trav2';
 import { Input } from './input.js?v=trav1';
 import { Brain, LEVELS } from './ai.js?v=trav1';
-import { Sfx } from './sfx.js?v=audio3';
+import { Sfx } from './sfx.js?v=audio5';
 import { attachUiSounds } from './ui-sounds.js?v=audio1';
 import { matchIntensity } from './music.js?v=audio1';
 import { MenuController } from './menu-controller.js';
@@ -1336,4 +1336,5 @@ for (const [k, l] of Object.entries(LEVELS)) $('opt-level').add(new Option(l.lab
 }
 requestAnimationFrame(frame);
 window.__game = game;
+window.__sfx = sfx;
 window.__rig = rig;

@@ -37,10 +37,16 @@ export class Sfx {
       this.musicDuck.frequency.value = 20000;
       this.musicComp = this.#limiter(-14, 6, 0.01, 0.2);
       this.fxComp = this.#limiter(-10, 8, 0.003, 0.15);
-      this.musicDuck.connect(this.musicComp);
+      this.musicBoost = c.createGain();
+      this.musicBoost.gain.value = 10;
+      this.fxBoost = c.createGain();
+      this.fxBoost.gain.value = 4;
+      this.musicDuck.connect(this.musicBoost);
+      this.musicBoost.connect(this.musicComp);
       this.musicComp.connect(this.musicGain);
       this.musicGain.connect(c.destination);
-      this.effectsGain.connect(this.fxComp);
+      this.effectsGain.connect(this.fxBoost);
+      this.fxBoost.connect(this.fxComp);
       this.fxComp.connect(c.destination);
       this.music = new MusicEngine(c, this.musicDuck);
       this.setVolumes(this.musicVolume, this.effectsVolume);
