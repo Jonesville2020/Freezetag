@@ -39,9 +39,9 @@ function floodFill(L, extraBlocked = []) {
   return { open, seen, total, reached: seen.reduce((a, b) => a + b, 0), N };
 }
 
-test('six maps with unique names', () => {
-  assert.equal(LAYOUTS.length, 6);
-  assert.equal(new Set(LAYOUTS.map((l) => l.name)).size, 6);
+test('seven maps with unique names', () => {
+  assert.equal(LAYOUTS.length, 7);
+  assert.equal(new Set(LAYOUTS.map((l) => l.name)).size, 7);
   for (const n of ['Street Circuit', 'Metro Plaza', 'Warehouse Run']) assert.ok(LAYOUTS.some((l) => l.name === n));
 });
 
@@ -72,7 +72,7 @@ for (const L of LAYOUTS) {
 
   test(`${L.name}: content budget and variety`, () => {
     const solids = L.props.filter((p) => !p.soft);
-    const big = L.name === 'Playground Park'; // dense themed park gets a larger prop budget
+    const big = ['Playground Park', 'Warehouse Run', 'Harbor Docks'].includes(L.name); // dense themed park gets a larger prop budget
     assert.ok(solids.length <= (big ? 100 : 70), `solids ${solids.length}`);
     assert.ok(L.props.length <= (big ? 120 : 85), `props ${L.props.length}`);
     const hides = L.props.filter((p) => p.soft || (p.sight !== false && p.h >= 1.5)).length + L.walls.length;

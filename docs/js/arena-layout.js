@@ -1,4 +1,4 @@
-// Indoor Arena: a trampoline-park / ninja-gym hall. Ground court, a mezzanine ring at 2.4 m (two stair runs, two ramps,
+// Gymnasium: a trampoline-park / ninja-gym hall. Ground court, a mezzanine ring at 2.4 m (two stair runs, two ramps,
 // mantle stacks), catwalk bridges across the floor and a corner tower at 4.6 m reached only from the mezzanine.
 // Schema notes: see docs/js/world.js (layouts) and docs/js/heightfield.js (platforms).
 import { PROP_TYPES } from './props.js?v=render3';
@@ -77,8 +77,8 @@ const props = [
 ];
 
 export const arena = {
-  name: 'Indoor Arena',
-  floor: 0xd9b57f, line: 0xffffff, wall: TEAL, trim: ORANGE, theme: 'arena',
+  name: 'Gymnasium',
+  floor: 0xd9b57f, line: 0xffffff, wall: TEAL, trim: ORANGE, theme: 'gym',
   platformTop: 0xcfd7e8, platformSide: NAVY,
   walls: [[-13, -14, 7, 1.5], [14, -13, 1.5, 7], [13, 14, 7, 1.5], [-14, 13, 1.5, 7]],
   props,
@@ -97,6 +97,7 @@ export const arena = {
     decor('bleachers', 39, 0, { w: 9, d: 44, rot: 270, accent: PURPLE }), decor('bleachers', -39, 0, { w: 9, d: 44, rot: 90, accent: YELLOW }),
     decor('scoreboard', 0, -44.3, { rot: 0 }), decor('scoreboard', 0, 44.3, { rot: 180, lift: 6.4 }),
     decor('lightRig', 0, -37, { w: 44, d: 1.2 }), decor('lightRig', 0, 37, { w: 44, d: 1.2 }), decor('lightRig', 37, 0, { w: 1.2, d: 44 }), decor('lightRig', -37, 0, { w: 1.2, d: 44 }),
+    { type: 'gymAmbient', x: 0, z: 0, w: 4, d: 4 },
     decor('hall', 0, 0, { w: 88, d: 88 }),
     decor('banner', -30, -44.2, { text: 'TAG', accent: TEAL }), decor('banner', 30, -44.2, { text: 'FREEZE', accent: ORANGE }),
     decor('banner', -30, 44.2, { text: 'RUN', accent: PURPLE, rot: 180 }), decor('banner', 30, 44.2, { text: 'THAW', accent: YELLOW, rot: 180 }),

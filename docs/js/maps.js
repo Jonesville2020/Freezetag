@@ -2,7 +2,13 @@
 // Rectangles are centred: [x, z, width, depth] in metres; the arena spans -32..32 on both axes.
 import { PROP_TYPES } from './props.js?v=render3';
 import './park-props.js?v=park1';
-import { arena } from './arena-layout.js?v=arena1';
+import './ambient-props.js?v=amb1';
+import { SIGN } from './warehouse-props.js?v=wh2';
+import './harbor-props.js?v=hb1';
+import './city-props.js?v=city1';
+import './metro-props.js?v=metro1';
+import { arena } from './arena-layout.js?v=arena2';
+import { chase } from './wct-layout.js?v=wct2';
 
 // Prop helper: fills size/height/hints from PROP_TYPES. `rot` (0/90/180/270) is visual and swaps the default footprint.
 function P(type, x, z, o = {}) {
@@ -22,19 +28,14 @@ const ZONE_DECOR = { mud: 'mudPatch', puddle: 'puddlePatch', sand: 'sandPatch', 
 
 // Slow patches also get a nicer visual decor entry with identical bounds.
 function layout({ zones = [], decor: extra = [], props = [], ...rest }) {
-  const zs = zones.map(([type, x, z, w, d, slow = 0.5]) => ({ type, x, z, w, d, slow }));
+  const zs = zones.map(([type, x, z, w, d, slow = 0.5, y, kind]) => ({ type, x, z, w, d, slow, ...(y === undefined ? {} : { y }), ...(kind ? { kind, custom: true } : {}) }));
   return {
     ...rest,
     props: props.flat(),
     zones: zs,
-    decor: [...zs.map((q) => ({ type: ZONE_DECOR[q.type], x: q.x, z: q.z, w: q.w, d: q.d })), ...extra.flat()],
+    decor: [...zs.map((q) => (q.kind ? { type: 'cityHazard', x: q.x, z: q.z, w: q.w, d: q.d, kind: q.kind, y: q.y ?? 0 } : { type: ZONE_DECOR[q.type], x: q.x, z: q.z, w: q.w, d: q.d })), ...extra.flat()],
   };
 }
-
-const streetCars = [
-  P('car', -17, -4.2, { rot: 90 }), P('car', -22.2, 4.2, { rot: 90 }), P('car', 17, 4.2, { rot: 90 }), P('car', 22.2, -4.2, { rot: 90 }),
-  P('car', 4.4, -22), P('car', -4.4, 22), P('van', 3.6, 14), P('van', -3.6, -14.5),
-];
 
 // Pocket courtyard: back wall + two side walls, open towards `open` (+1 = south, -1 = north).
 const pocket = (x, z, open) => [
@@ -51,43 +52,59 @@ const street = layout({
     [-29, 0, 6, 12], [29, 0, 6, 12], [0, -29, 12, 6], [0, 29, 12, 6],
     ...pocket(-10.5, -15, 1), ...pocket(10.5, -15, 1), ...pocket(-10.5, 15, -1), ...pocket(10.5, 15, -1),
   ],
+  platforms: [
+    // fire escape on the NE block: stairs up to a landing at 2.0 m (mantle from there onto nothing, but it is a lookout)
+    { x: 13.2, z: -23, w: 1.6, d: 4, top: 2.0, bottom: 1.8, kind: 'floor', color: 0x4a5058 },
+    { x: 13.2, z: -19.9, w: 1.6, d: 2.2, top: 2.0, kind: 'stairs', dir: '-z', color: 0x4a5058 },
+    // loading dock on the SW block at 1.0 m with stairs
+    { x: -12.8, z: 22.6, w: 2.4, d: 6, top: 1.0, kind: 'floor', color: 0x8c8f93 },
+    { x: -12.8, z: 18.6, w: 1.6, d: 2.0, top: 1.0, kind: 'stairs', dir: '+z', color: 0x8c8f93 },
+  ],
   props: [
-    streetCars,
-    P('busShelter', -21, -8.2), P('busShelter', 21, 8.2, { rot: 180 }),
-    P('bollard', -6.2, -6.2), P('bollard', 6.2, -6.2), P('bollard', -6.2, 6.2), P('bollard', 6.2, 6.2),
-    P('lampPost', -10.5, -7.2), P('lampPost', 10.5, -7.2), P('lampPost', -10.5, 7.2), P('lampPost', 10.5, 7.2),
+    // parked cars, nose along the traffic direction of their kerb
+    P('cityCar', -17, -4.2, { rot: 90 }), P('cityCar', -22.2, 4.2, { rot: 270 }), P('cityCar', 17, 4.2, { rot: 270 }), P('cityCar', 22.2, -4.2, { rot: 90 }),
+    P('cityCar', 4.2, -22), P('cityCar', -4.2, 22, { rot: 180 }), P('cityVan', 4.2, 19.5), P('cityVan', -4.2, -19, { rot: 180 }),
+    P('cityBusStop', -21, -8.2), P('cityBusStop', -21, 8.2, { rot: 180 }),
+    P('foodTruck', 23, 11), P('truckAwning', 25.3, 11),
+    P('signalPole', 6.2, 6.2, { axis: 0, rot: 0 }), P('signalPole', -6.2, -6.2, { axis: 0, rot: 180 }),
+    P('signalPole', -6.2, 6.2, { axis: 1, rot: 270 }), P('signalPole', 6.2, -6.2, { axis: 1, rot: 90 }),
+    P('cityLamp', -10.5, -7.2), P('cityLamp', 10.5, -7.2), P('cityLamp', -10.5, 7.2), P('cityLamp', 10.5, 7.2),
     // pocket hideouts
     P('bush', -10.5, -12.4), P('bin', -12.3, -13.5), P('bush', 10.5, -12.4), P('mailbox', 12.3, -13.5),
-    P('bush', -10.5, 12.4), P('bench', -10.5, 13.7, { w: 2.2 }), P('planter', 10.5, 13.6, { w: 3.6 }), P('bin', 12.3, 10.9),
-    // shopfronts & pavements
-    P('kiosk', -23.5, -13), P('kiosk', 23.5, 13), P('crate', -27, -12), P('crate', -27, -10.8, { h: 0.8 }),
-    P('crate', 27, 12), P('crate', 27, 10.8, { h: 0.8 }), P('vending', -25.6, 9.2), P('vending', 25.6, -9.2, { rot: 180 }),
-    P('bench', -14.5, -7.2), P('bench', 14.5, 7.2), P('bench', -14.5, 7.2), P('bench', 14.5, -7.2),
-    P('phoneBooth', 8.5, -19.5), P('phoneBooth', -8.5, 19.5), P('hydrant', -5.8, 17), P('hydrant', 5.8, -17),
-    row('hedge', -21, -17.4, 1, 0, 0, { w: 8, d: 1 }), row('hedge', 21, 17.4, 1, 0, 0, { w: 8, d: 1 }),
-    P('hedge', 21, -17.4, { w: 8, d: 1 }), P('hedge', -21, 17.4, { w: 8, d: 1 }),
-    P('tree', -24.5, -16.2), P('tree', 24.5, 16.2), P('planter', -17, -12.5, { w: 1.2, d: 3, rot: 90 }),
-    P('dumpster', 18, -12.8), P('dumpster', -18, 12.8, { rot: 180 }),
+    P('bush', -10.5, 12.4), P('cityBench', -10.5, 13.7), P('cityPlanter', 10.5, 13.6, { w: 3.6 }), P('bin', 12.3, 10.9),
+    // sidewalk furniture
+    P('newsStand', -23.5, -13), P('crate', -27, -12), P('crate', -27, -10.8, { h: 0.8 }),
+    P('jerseyBarrier', 27.5, 14), P('vending', -25.6, 13.4), P('vending', 25.6, -9.2, { rot: 180 }),
+    P('cityBench', -14.5, -7.2), P('cityBench', 14.5, 7.2), P('cityBench', -14.5, 7.2), P('cityBench', 14.5, -7.2),
+    P('phoneBooth', 8.5, -19.5), P('phoneBooth', -8.5, 19.5), P('cityHydrant', -5.8, 12.6), P('cityHydrant', 5.8, -12.6),
+    P('hedge', 21, 17.4, { w: 8, d: 1 }), P('hedge', -21, 17.4, { w: 8, d: 1 }), P('hedge', -21, -17.4, { w: 8, d: 1 }),
+    P('streetTree', -24.5, -15.8), P('streetTree', 24.5, 15.8), P('streetTree', 18, -8), P('streetTree', -16, 8),
+    P('cityPlanter', -17, -12.5, { rot: 90 }), P('cityPlanter', 17, 12.5, { rot: 90 }),
+    P('cityDumpster', 18, -12.8), P('cityDumpster', -18, 12.8, { rot: 180 }), P('cityDumpster', 10.5, -23), P('cityDumpster', -10.5, 23, { rot: 180 }),
+    P('cityBollard', 8, -8), P('cityBollard', -8, 8), P('cityBollard', 8, 8), P('cityBollard', -8, -8),
     P('mailbox', -6.4, 11.4), P('mailbox', 6.4, -11.4),
   ],
   zones: [
-    ['puddle', -12, 2.4, 3.8, 2.6], ['puddle', 12, -2.4, 3.8, 2.6], ['leaves', -24.5, -15.5, 5.5, 4], ['leaves', 24.5, 15.5, 5.5, 4],
-    ['sand', 17, 16.5, 3.4, 2.6],
+    ['puddle', -12, 2.4, 3.8, 2.6, 0.5, undefined, 'puddle'], ['puddle', 12, -2.4, 3.8, 2.6, 0.5, undefined, 'puddle'],
+    ['leaves', -24.5, -15.5, 5.5, 4, 0.5, undefined, 'leaves'], ['leaves', 24.5, 15.5, 5.5, 4, 0.5, undefined, 'leaves'],
+    ['sand', 17, 16.5, 3.4, 2.6, 0.5, undefined, 'sand'], ['mud', -3, -12, 3, 2, 0.5, undefined, 'oil'],
   ],
   decor: [
-    decor('pavers', 0, 0, { w: 52, d: 10, colour: 0x59636d, cell: 99 }), decor('pavers', 0, 0, { w: 10, d: 52, colour: 0x59636d, cell: 99 }),
-    decor('roadLine', -15.5, 0, { w: 19, d: 0.18, dash: 1.2, colour: 0xf2c14e }), decor('roadLine', 15.5, 0, { w: 19, d: 0.18, dash: 1.2, colour: 0xf2c14e }),
-    decor('roadLine', 0, -15.5, { w: 0.18, d: 19, dash: 1.2, colour: 0xf2c14e }), decor('roadLine', 0, 15.5, { w: 0.18, d: 19, dash: 1.2, colour: 0xf2c14e }),
-    decor('crosswalk', -8.5, 0, { w: 3, d: 9 }), decor('crosswalk', 8.5, 0, { w: 3, d: 9 }),
-    decor('crosswalk', 0, -8.5, { w: 9, d: 3 }), decor('crosswalk', 0, 8.5, { w: 9, d: 3 }),
-    decor('pavers', -21, -13, { w: 10, d: 8, cell: 1.2 }), decor('pavers', 21, 13, { w: 10, d: 8, cell: 1.2 }),
-    decor('flowers', -10.5, -11, { w: 3, d: 1.2 }), decor('flowers', 10.5, 14.5, { w: 3, d: 1 }),
-    decor('flowers', -26, -17, { w: 2.5, d: 1 }), decor('flowers', 26, 17, { w: 2.5, d: 1 }),
-    decor('cone', 16, 15, {}), decor('cone', 18, 15, {}), decor('cone', 16, 18, {}), decor('cone', 18, 18, {}),
-    decor('sign', -7.5, -6.8, { colour: 0x3fa3a5 }), decor('sign', 7.5, 6.8, { colour: 0xe8665c }),
-    decor('building', -40, -22, { w: 14, d: 10, h: 11, colour: 0xe6a98f }), decor('building', 40, -14, { w: 12, d: 12, h: 8, colour: 0xa9c4d9 }),
-    decor('building', -40, 18, { w: 12, d: 14, h: 9, colour: 0xf0d58c }), decor('building', 40, 22, { w: 14, d: 10, h: 12, colour: 0xc9b2d9 }),
-    decor('building', 8, -42, { w: 16, d: 8, h: 8, colour: 0xd9c4a3 }), decor('building', -10, 42, { w: 16, d: 8, h: 10, colour: 0x9fc9b4 }),
+    decor('cityGround', 0, 0),
+    decor('cityFacade', -21, -22, { faces: { '+x': 'brick', '-x': 'brick', '+z': 'shop', '-z': 'brick' }, colour: 0xd9a98a }),
+    decor('cityFacade', 21, -22, { faces: { '-x': 'shop', '+z': 'shop', '+x': 'brick', '-z': 'brick' }, colour: 0xc9b58f }),
+    decor('cityFacade', -21, 22, { faces: { '+x': 'shop', '-z': 'shop', '-x': 'brick', '+z': 'brick' }, colour: 0xb8c4a8 }),
+    decor('cityFacade', 21, 22, { faces: { '-x': 'shop', '-z': 'shop', '+x': 'brick', '+z': 'brick' }, colour: 0xd8b0a0 }),
+    decor('cityFacade', -29, 0, { faces: { '+x': 'civic', '-x': 'brick' }, colour: 0xe0cfa8 }),
+    decor('cityFacade', 29, 0, { faces: { '-x': 'civic', '+x': 'brick' }, colour: 0xc4cfd8 }),
+    decor('cityFacade', 0, -29, { faces: { '+z': 'shop', '-z': 'brick' }, colour: 0xdcc0a4 }),
+    decor('cityFacade', 0, 29, { faces: { '-z': 'shop', '+z': 'brick' }, colour: 0xc8c0d8 }),
+    ...[[-10.5, -15, 1], [10.5, -15, 1], [-10.5, 15, -1], [10.5, 15, -1]].map(([x, z, o]) => decor('cityFacade', x, z, { w: 7, d: 1.5, height: 3.4, faces: { [o > 0 ? '+z' : '-z']: 'brick' }, colour: 0xcdb59c })),
+    decor('landingRails', 13.2, -23, { w: 1.6, d: 4, sides: '-x,+z,-z', ladder: true }),
+    decor('stairRails', 13.2, -19.9, { w: 1.6, d: 2.2 }),
+    decor('dockDress', -12.8, 22.6, { w: 2.4, d: 6 }),
+    decor('cityBackdrop', 0, 0, { sky: [0x5f93c8, 0xa9cbe6, 0xf3e3c8], sun: [-70, 55, 50, 8] }),
+    decor('cityLife', 0, 0),
   ],
 });
 
@@ -98,84 +115,134 @@ const metro = layout({
     [-25, -25, 8, 6], [25, -25, 8, 6], [-25, 25, 8, 6], [25, 25, 8, 6],
     [-29, 0, 6, 8], [29, 0, 6, 8], [0, -29, 8, 6], [0, 29, 8, 6],
   ],
+  platforms: [
+    // raised stage with a ramp on its west end and steps on the south side
+    { x: 19, z: -10.5, w: 6, d: 3, top: 0.9, kind: 'floor', color: 0x9a8f80 },
+    { x: 14.9, z: -10.5, w: 2.2, d: 3, top: 0.9, kind: 'ramp', dir: '+x', color: 0x9a8f80 },
+    { x: 21.4, z: -8.4, w: 1.6, d: 1.2, top: 0.9, kind: 'stairs', dir: '-z', color: 0x9a8f80 },
+  ],
   props: [
     // pillar cloister ring around the central square
     [-4.8, -1.6, 1.6, 4.8].flatMap((a) => [P('pillar', -15, a), P('pillar', 15, a), P('pillar', a, -15), P('pillar', a, 15)]),
     P('statue', -15, -15), P('statue', 15, -15, { h: 2.6 }), P('statue', -15, 15, { h: 2.6 }), P('statue', 15, 15),
-    P('bench', -8.5, 0, { rot: 90 }), P('bench', 8.5, 0, { rot: 90 }), P('bench', 0, -8.5), P('bench', 0, 8.5),
-    P('fountain', 0, -20), P('kiosk', 0, 19.5, { rot: 180 }),
+    P('cityBench', -8.5, 0, { rot: 90 }), P('cityBench', 8.5, 0, { rot: 90 }), P('cityBench', 0, -8.5), P('cityBench', 0, 8.5),
+    P('fountain', 0, -20), P('clockTower', 0, 19.5), P('newsStand', -13, 22.5, { rot: 180 }),
+    P('ticketGate', -22, -1.9), P('ticketGate', -22, 0), P('ticketGate', -22, 1.9),
     P('cafeTable', -5.2, 21.5), P('cafeTable', 5.2, 21.5), P('cafeTable', -8.2, 24.5), P('cafeTable', 8.2, 24.5),
     P('planter', -9, 19), P('planter', 9, 19),
     P('stairs', -25, 0, { rot: 90 }), P('stairs', 25, 0, { rot: 270 }), P('stairs', 0, -24.8), P('stairs', 0, 24.8, { rot: 180 }),
     P('stall', -21, -9.5, { rot: 90, w: 2, d: 3 }), P('stall', -21, 9.5, { rot: 90, w: 2, d: 3 }),
     P('stall', 21, -9.5, { rot: 270, w: 2, d: 3 }), P('stall', 21, 9.5, { rot: 270, w: 2, d: 3 }),
-    P('tree', -20, -19.5), P('tree', 20, 19.5), P('tree', 20, -19.5), P('tree', -20, 19.5),
+    P('streetTree', -20, -19.5), P('streetTree', 20, 19.5), P('streetTree', 20, -19.5), P('streetTree', -20, 19.5),
+    P('cityLamp', -12, -12), P('cityLamp', 12, 12), P('cityLamp', 12, -12), P('cityLamp', -12, 12),
     P('planter', -9, -19), P('planter', 9, -19), P('lowWall', -11.5, -21, { w: 2.6, d: 0.5, rot: 90 }), P('lowWall', 11.5, -21, { w: 0.5, d: 2.6 }),
     P('bin', -7, -11), P('bin', 7, 11), P('bin', -7, 11), P('bin', 7, -11),
     P('vending', -29.6 + 6.2, -6.9), P('vending', 23.4, 6.9, { rot: 180 }),
-    P('bollard', -11.5, -4), P('bollard', -11.5, 4), P('bollard', 11.5, -4), P('bollard', 11.5, 4),
+    P('cityBollard', -11.5, -4), P('cityBollard', -11.5, 4), P('cityBollard', 11.5, -4), P('cityBollard', 11.5, 4),
     P('planter', 0, 14, { w: 2.4, d: 0.8 }),
     P('hedge', -16.8, -23, { w: 1, d: 3, soft: true }), P('hedge', 16.8, 23, { w: 1, d: 3, soft: true }),
   ],
   zones: [
-    ['puddle', -6, -13, 4, 2.6], ['puddle', 7, 13, 4, 2.6], ['puddle', 17, -2, 2.6, 4], ['leaves', -19, 16, 4.5, 3.5],
-    ['leaves', 19, -16, 4.5, 3.5],
+    ['puddle', -6, -13, 4, 2.6, 0.5, undefined, 'puddle'], ['puddle', 7, 13, 4, 2.6, 0.5, undefined, 'puddle'], ['puddle', 17, -2, 2.6, 4, 0.5, undefined, 'puddle'],
+    ['leaves', -19, 16, 4.5, 3.5, 0.5, undefined, 'leaves'], ['leaves', 19, -16, 4.5, 3.5, 0.5, undefined, 'leaves'],
   ],
   decor: [
-    decor('pavers', 0, 0, { w: 31, d: 31, colour: 0xc2c7c1, cell: 3.1 }), decor('pavers', 0, -20, { w: 10, d: 10, colour: 0x9aa9ad, cell: 2.5 }),
-    decor('pavers', 0, 22, { w: 14, d: 8, colour: 0xb7b2a0, cell: 2 }),
+    decor('plazaGround', 0, 0),
+    decor('cityFacade', -25, -25, { height: 6, faces: { '+x': 'civic', '+z': 'civic', '-x': 'brick', '-z': 'brick' }, colour: 0xd8cdb8 }),
+    decor('cityFacade', 25, -25, { height: 6, faces: { '-x': 'civic', '+z': 'civic', '+x': 'brick', '-z': 'brick' }, colour: 0xc9d2d4 }),
+    decor('cityFacade', -25, 25, { height: 6, faces: { '+x': 'civic', '-z': 'civic', '-x': 'brick', '+z': 'brick' }, colour: 0xd4c8b0 }),
+    decor('cityFacade', 25, 25, { height: 6, faces: { '-x': 'civic', '-z': 'civic', '+x': 'brick', '+z': 'brick' }, colour: 0xcdd4c4 }),
+    decor('cityFacade', -29, 0, { height: 6, faces: { '+x': 'brick', '-x': 'brick' }, colour: 0xb9b4a6 }),
+    decor('cityFacade', 29, 0, { height: 6, faces: { '-x': 'shop', '+x': 'brick' }, colour: 0xd0c4aa }),
+    decor('cityFacade', 0, -29, { height: 6, faces: { '+z': 'civic', '-z': 'brick' }, colour: 0xc8cfd6 }),
+    decor('cityFacade', 0, 29, { height: 6, faces: { '-z': 'civic', '+z': 'brick' }, colour: 0xd6c9b0 }),
+    decor('stationCanopy', -23, 0, { w: 6, d: 9 }), decor('stageDress', 19, -10.5, { w: 6, d: 3 }),
+    decor('pigeons', 3, 6), decor('pigeons', -8, -10), decor('pigeons', 6, -17),
+    decor('cityBackdrop', 0, 0, { sky: [0x6f9fcf, 0xe3d3b4, 0xf7d9a8], sun: [70, 38, -40, 9, 0xffe2a8], palette: [0xb7a595, 0xc9b79f, 0xa8a8a0, 0xbfae9a, 0x9fa8b0, 0xc4a690] }),
     decor('hazard', -23.6, -7.2, { w: 0.4, d: 7 }), decor('hazard', 23.6, 7.2, { w: 0.4, d: 7 }),
     decor('bunting', -15, -3.2, { w: 3.2, d: 0.2, h: 2.45, rot: 90 }), decor('bunting', 15, 3.2, { w: 3.2, d: 0.2, h: 2.45, rot: 90 }),
     decor('bunting', -3.2, -15, { w: 3.2, d: 0.2, h: 2.45 }), decor('bunting', 3.2, 15, { w: 3.2, d: 0.2, h: 2.45 }),
     decor('flowers', -26, -20, { w: 3, d: 1.2 }), decor('flowers', 26, -20, { w: 3, d: 1.2 }),
     decor('flowers', -26, 20, { w: 3, d: 1.2 }), decor('flowers', 26, 20, { w: 3, d: 1.2 }),
     decor('flowers', -9, -22.8, { w: 2.4, d: 0.8 }), decor('flowers', 9, -22.8, { w: 2.4, d: 0.8 }),
-    decor('building', -40, -10, { w: 12, d: 14, h: 12, colour: 0xb7c4cc }), decor('building', 40, 12, { w: 12, d: 14, h: 14, colour: 0xc9c2b4 }),
-    decor('building', 38, -26, { w: 12, d: 10, h: 9, colour: 0xa8b8a8 }), decor('building', -38, 28, { w: 12, d: 10, h: 10, colour: 0xc4b4a8 }),
-    decor('building', -12, -42, { w: 18, d: 8, h: 11, colour: 0xbfc9d6 }), decor('building', 14, 42, { w: 18, d: 8, h: 13, colour: 0xd6c9b4 }),
   ],
 });
 
+// Warehouse Run: a logistics hall. North dock deck with roll-up doors and parked trailers, racking aisles (west), a
+// conveyor line, a cold store, a mezzanine office with stairs + catwalk to a gantry (east), and a container yard (south-east).
+const whWallCol = 0x8793a3;
+const whRacks = [-17, -13, -9, -5, -1].flatMap((z, i) => [
+  P('rackRun', -29, z, { w: 6, fill: [0.9, 0.55, 0.8, 0.35, 0.7][i] }), P('rackRun', -17, z, { fill: [0.6, 0.9, 0.45, 0.8, 0.5][i] }),
+]);
+const whSolids = [
+  ...whRacks,
+  P('truckRig', -16, -26.3), P('truckRig', 16, -26.3),
+  P('rackRun', 12.5, -10.5, { w: 5, fill: 0.7 }),
+  // conveyor line: low (vault) belts, then a tall one you slide under, then another low pair
+  P('conveyor', -28, 12), P('conveyor', -18, 12), P('overConveyor', -28, 17, { under: 0.85 }), P('overConveyor', -18, 17, { under: 0.85 }),
+  P('conveyor', -28, 22), P('conveyor', -18, 22),
+  P('forklift', -8, 24), P('forklift', 9, -19), P('forklift', 6, 23, { rot: 180 }),
+  P('palletJack', -6, 8), P('palletJack', 8, -5, { rot: 90 }), P('palletJack', -9, -20, { rot: 90 }),
+  P('palletLoad', -9, 8), P('palletLoad', -10.2, 8), P('palletLoad', 8, 7), P('palletLoad', -10, -23), P('palletLoad', 3.5, 14.5), P('palletLoad', 4.7, 14.5, { h: 0.9 }),
+  P('rollCart', 7, 9), P('rollCart', 10, 9), P('rollCart', -4, -9),
+  P('yBollard', -6, -27), P('yBollard', 5.5, -27), P('yBollard', 12.4, -24), P('yBollard', -12.4, -24),
+  P('barrel', 12, 2), P('barrel', -13, 8), P('bin', -8, 11), P('bin', 14, 12),
+  P('fuelTank', -31.2, 28, { h: 1.6 }), P('fuelTank', -31.2, 26.4, { h: 1.6 }),
+  // container yard: colour blocks with 2.4-3 m lanes, crates as mantle steps
+  P('cargo', 26, 14, { colour: 0xc2543d }), P('cargoStack', 26, 18.4), P('cargo', 26, 23.2, { colour: 0x2f6aa8 }), P('cargo', 26, 30.8),
+  P('cargo', 17.5, 14, { colour: 0x3f8a5f }), P('cargoStack', 17.5, 18.4), P('cargo', 17.5, 23.2, { colour: 0xd0a030 }), P('cargo', 17.5, 30.8),
+  P('crate', 26, 12.2), P('crate', 17.5, 12.2),
+  // mezzanine office + gantry (props stand on the decks)
+  P('officeBlock', 27, -5.3, { y: 3 }), P('catRail', 22.06, 5.5, { rot: 90, y: 3 }), P('catRail', 22.06, -5.5, { rot: 90, y: 3 }),
+  P('palletLoad', 29, 4.5, { y: 3 }), P('palletLoad', 27.5, 4.5, { y: 3, h: 0.9 }), P('palletLoad', 29, -28, { y: 3 }),
+  P('steelColumn', 22.3, -8.7, { h: 2.6 }), P('steelColumn', 31.7, -8.7, { h: 2.6 }), P('steelColumn', 22.3, 6.7, { h: 2.6 }), P('steelColumn', 31.7, 6.7, { h: 2.6 }),
+  P('steelColumn', 26.65, -12, { h: 2.6 }), P('steelColumn', 26.65, -20, { h: 2.6 }), P('steelColumn', 24.3, -29.7, { h: 2.6 }), P('steelColumn', 31.7, -23.3, { h: 2.6 }),
+];
+const whShadowRects = whSolids.filter((p) => !p.y && !['catRail', 'yBollard'].includes(p.type)).map((p) => [p.x, p.z, p.w, p.d]);
 const warehouse = layout({
   name: 'Warehouse Run',
-  floor: 0x9a8b9b, line: 0xf2e5dd, wall: 0xdbbca0, trim: 0x907d91, theme: 'warehouse',
-  walls: [
-    [-23, -24, 2, 16], [-10, -22, 2, 14], [10, -24, 2, 16], [23, 22, 2, 16], [10, 22, 2, 14], [-10, 24, 2, 16],
-    [28, -8, 8, 6], [-28, 8, 8, 6],
+  floor: 0x8a8d94, line: 0xf2c230, wall: whWallCol, trim: 0xf2c230, theme: 'warehouse',
+  walls: [[12.5, -14.5, 9, 1], [12.5, -6.5, 9, 1], [17, -10.5, 1, 7]],
+  platformTop: 0xcfd3da, platformSide: 0x3a424e,
+  platforms: [
+    { kind: 'floor', x: 0, z: -30.5, w: 26, d: 3, top: 1.2, color: 0x7d838d, sideColor: 0x30353d },
+    { kind: 'stairs', x: -10, z: -27.8, w: 2.4, d: 2.4, dir: '-z', from: 0, to: 1.2, steps: 4, color: 0xf2c230, sideColor: 0x30353d },
+    { kind: 'ramp', x: 9, z: -26.5, w: 2.6, d: 5, dir: '-z', from: 0, to: 1.2, color: 0x7d838d },
+    { kind: 'floor', x: 27, z: -1, w: 10, d: 16, top: 3, bottom: 2.6, color: 0xcfd3da, sideColor: 0x30353d },
+    { kind: 'stairs', x: 19.5, z: -1, w: 5, d: 2.4, dir: '+x', from: 0, to: 3, steps: 8, color: 0xf2c230, sideColor: 0x30353d },
+    { kind: 'floor', x: 28, z: -16, w: 3, d: 14, top: 3, bottom: 2.6, color: 0xf2c230, sideColor: 0x30353d },
+    { kind: 'floor', x: 28, z: -26.5, w: 8, d: 7, top: 3, bottom: 2.6, color: 0xcfd3da, sideColor: 0x30353d },
+    { kind: 'stairs', x: 21.5, z: -26.5, w: 5, d: 2.4, dir: '+x', from: 0, to: 3, steps: 8, color: 0xf2c230, sideColor: 0x30353d },
   ],
-  props: [
-    // west bay racking
-    P('shelf', -29, -26, { rot: 90 }), P('shelf', -26, -26, { rot: 90 }), P('shelf', -29, -20, { rot: 90 }), P('shelf', -26, -20, { rot: 90 }),
-    P('crateStack', -29, -13), P('crate', -26, -13), P('crate', -26, -11.8, { h: 0.8 }),
-    // lanes
-    row('shelf', -28.5, 2, 2, 3, 0), P('shelf', -17, -12, { rot: 90 }), P('shelf', -17, -8.5, { rot: 90 }),
-    P('pallets', -17, -2.5), P('pallets', -15.4, 14), P('pallets', -17, 14, { h: 0.9 }),
-    P('forklift', -15, 24, { rot: 0 }), P('forklift', 15, -24),
-    P('barrel', -15, 20, { w: 1.6, d: 1.6 }), P('barrel', 15, -20, { w: 1.6, d: 1.6 }),
-    P('barrel', -5.5, -9), P('barrel', 5.5, 9), P('tyres', -5.5, 12), P('tyres', 5.5, -12),
-    P('crateStack', -6, -25, { w: 1.6, d: 1.6 }), P('crateStack', 6, 25, { w: 1.6, d: 1.6 }), P('crate', -6, -22.2), P('crate', 6, 22.2),
-    P('barrier', 0, -10.5), P('barrier', 0, 10.5), P('barrier', -12, 0, { rot: 90 }), P('barrier', 12, 0, { rot: 90 }),
-    // container yard east
-    P('container', 25, -17.8), P('container', 25, -13.8), P('container', 24, 4), P('container', 24, 7.2),
-    P('container', 17.5, 15.5, { rot: 90 }), P('crate', 17.5, 8), P('crate', 17.5, 9.2, { h: 0.8 }),
-    row('shelf', 17.5, -1.5, 1, 0, 0, { rot: 90 }), P('shelf', 17.5, -5, { rot: 90 }),
-    P('pallets', 28, 12), P('pallets', 28, 14), P('pallets', 28, 16, { h: 0.9 }),
-    P('bin', -8, 5), P('bin', 8, -5), P('hayBale', 17.5, 22), P('hayBale', 17.5, 23.1, { w: 1.4, d: 0.9 }),
-    P('tyres', -20, 27), P('tyres', -21.2, 27),
-    P('crate', -20, 18), P('crate', -20, 19.2, { h: 0.8 }), P('pallets', -26, 20), P('shelf', -30.3, 14.5), P('shelf', -27.3, 14.5),
-  ],
-  zones: [
-    ['puddle', -2, -17, 3.6, 2.6], ['puddle', 2, 17, 3.6, 2.6], ['mud', 18, 26, 4, 3], ['mud', -18, -26, 4, 3], ['sand', 0, 29, 4.5, 2.2],
-  ],
+  props: [whSolids],
+  zones: [['mud', -5, -22, 3.6, 2.6, 0.55], ['mud', 16, 6.5, 3.6, 2.6, 0.55], ['puddle', -10, 3, 3.6, 2.4], ['sand', 2, 28, 4.5, 2.2]],
   decor: [
-    decor('hazard', 0, -13.5, { w: 6.4, d: 0.5 }), decor('hazard', 0, 13.5, { w: 6.4, d: 0.5 }),
-    decor('roadLine', 0, 0, { w: 0.2, d: 40, dash: 1.4, colour: 0xf2c14e }), decor('roadLine', 0, 0, { w: 14, d: 0.2, dash: 1.4, colour: 0xf2c14e }),
-    decor('hazard', 15.4, 15.5, { w: 0.4, d: 9 }), decor('hazard', -15.4, -15.5, { w: 0.4, d: 9 }),
-    decor('pavers', 0, 0, { w: 14, d: 14, colour: 0xa89aa8, cell: 3.5 }),
-    decor('cone', -3, -12, {}), decor('cone', 3, 12, {}), decor('cone', -3.6, -12, {}), decor('cone', 3.6, 12, {}),
-    decor('sign', -8.2, -3, { colour: 0xf2a33a }), decor('sign', 8.2, 3, { colour: 0xe8665c }),
-    decor('building', -42, 0, { w: 12, d: 30, h: 8, colour: 0xc9a98f }), decor('building', 42, 0, { w: 12, d: 30, h: 8, colour: 0xc9a98f }),
-    decor('building', 0, -42, { w: 26, d: 8, h: 9, colour: 0xb8a6b8 }), decor('building', 0, 42, { w: 26, d: 8, h: 9, colour: 0xb8a6b8 }),
+    decor('whFloor', 0, 0, { base: 0x8a8d94, marks: [
+      ['line', 0, -28, 0, 28, 0xf2c230, 0.16, 1.4], ['line', -30, 0, 30, 0, 0xf2c230, 0.16, 1.4],
+      ['rect', -16, -26.3, 3.8, 11.6, 0xffffff, 'stroke', 0.12], ['rect', 16, -26.3, 3.8, 11.6, 0xffffff, 'stroke', 0.12],
+      ['text', -16, -21.4, 'BAY 1', 1, 0xffffff], ['text', 16, -21.4, 'BAY 2', 1, 0xffffff],
+      ['rect', 0, -23.2, 12, 1.2, 0xf2c230, 'hatch'],
+      ['rect', -23, 17, 20.5, 15.5, 0xe8665c, 'stroke', 0.14], ['text', -23, 26.8, 'CONVEYORS', 1, 0xe8665c],
+      ['rect', 22, 21.5, 19, 22, 0xf2c230, 'stroke', 0.2], ['text', 22, 9.2, 'YARD', 1.2, 0xf2c230],
+      ['rect', 0, 0, 6, 6, 0xffffff, 'stroke', 0.1], ['rect', -9, 4.5, 6, 6, 0x39b36b, 'stroke', 0.12], ['text', -22, -23, 'RACKING', 1, 0xffffff],
+      ['stain', -4, 14, 2.4], ['stain', 8, -12, 2], ['stain', -14, 0, 3], ['stain', 12, 16, 2.4],
+    ] }),
+    decor('whShadows', 0, 0, { rects: whShadowRects }),
+    decor('oilSpill', -5, -22, { w: 3.6, d: 2.6 }), decor('oilSpill', 16, 6.5, { w: 3.6, d: 2.6 }),
+    ...['N', 'S', 'W', 'E'].map((side) => decor('whWalls', 0, 0, { sides: [side], wallColor: whWallCol, doors: [-24, -16, -8, 0, 8, 16, 24].map((x, i) => ({ x, sill: Math.abs(x) <= 8 ? 1.2 : 0, h: 2.6, open: [0, 0, 0.6, 0, 0.35, 0, 0][i], colour: i % 2 ? 0xd9dde3 : 0xc4ccd6 })) })),
+    decor('whDock', 0, -30.5, { doors: [-24, -16, 16, 24], bays: [-8, 0, 8], edge: [-13, 13] }),
+    decor('whLights', 0, 0, {
+      lamps: [[-22, -8], [-8, -14], [8, -2], [-4, 14], [18, -20], [-14, 24], [20, 10], [4, 26]],
+      strips: [[-24, -4, 3.2, 0], [-12, -9, 3.2, 0], [-24, 7, 3.2, 0], [0, 8, 3.2, 0]],
+      shafts: [[-8, 8], [8, -6], [-14, -22], [22, 18]],
+    }),
+    decor('whSigns', 0, 0, { list: [
+      [-6, 2.0, -31.85, 0, SIGN.dock, 0.9], [6, 2.0, -31.85, 0, SIGN.dock, 0.9],
+      [-31.9, 2.0, 4, Math.PI / 2, SIGN.hat, 0.8], [-31.9, 2.0, 24, Math.PI / 2, SIGN.step, 0.8],
+      [31.9, 2.0, -10, -Math.PI / 2, SIGN.exit, 0.8], [31.9, 2.0, 12, -Math.PI / 2, SIGN.aid, 0.8],
+      [-4, 1.5, 12, 0, SIGN.forklift, 0.7, 1, true], [3.5, 1.5, -13, 0, SIGN.wet, 0.7, 1, true], [-23, 2.4, 12, 0, SIGN.step, 0.7],
+    ] }),
+    decor('whYard', 0, 0, { horizon: 0x4b5a78 }),
   ],
 });
 
@@ -292,48 +359,73 @@ const park = layout({
     decor('parkFence', 0, 0, { segs: [[-31.7, -31.7, -2.8, -31.7], [2.8, -31.7, 31.7, -31.7], [31.7, -31.7, 31.7, 1], [31.7, 6, 31.7, 31.7], [31.7, 31.7, 2.8, 31.7], [-2.8, 31.7, -31.7, 31.7], [-31.7, 31.7, -31.7, 5.5], [-31.7, 0.5, -31.7, -31.7]] }),
     decor('gateArch', 0, -31.2, { w: 5, d: 0.6 }), decor('gateArch', 0, 31.2, { w: 5, d: 0.6 }), decor('gateArch', 31.2, 3.5, { w: 5, d: 0.6, rot: 90 }),
     decor('building', -40, 0, { w: 8, d: 20, h: 7, colour: 0xe6b98f }), decor('building', 40, 2, { w: 8, d: 20, h: 7, colour: 0xc9d6a8 }),
+    decor('parkSky', 0, 0), decor('parkBackdrop', 0, 0), decor('parkAmbient', 0, 0), decor('pondLife', 19.5, 20),
   ],
 });
 // The pond has its own water decor, so the generic puddle decal for its slow zone is dropped.
 park.decor = park.decor.filter((d) => !(d.type === 'puddlePatch' && d.x === 19.5 && d.z === 20));
 
+// Harbor Docks: a working harbour. Fish market (north), container lanes + a portal crane (west) and a jib crane (east),
+// a boat basin (south) with wooden piers, gangways and jumpable bridges, a lighthouse on the south-east quay.
+const hbSolids = [
+  // fish market: stalls face +z (south) onto a cobbled lane
+  ...[-12, -4.8, 2.4, 9.6].map((x, i) => P('fishStall', x, -24, { h: 2.4 })),
+  P('crate', -14.15, -24), P('crate', -14.15, -22.9, { h: 0.8 }), P('crate', 11.75, -24), P('barrel', -1.2, -27.5), P('barrel', 6.6, -27.5),
+  P('netPile', -7.5, -20.6), P('rodRack', 6.6, -20.6), P('rodRack', -2, -20.6), P('crateStack', 0.4, -28),
+  // container lanes (colour blocks), crates as mantle steps
+  P('cargo', -28, -11, { rot: 90, colour: 0xc2543d }), P('cargoStack', -28, -3, { rot: 90, colour: 0xd0a030, colour2: 0xc2543d }), P('cargo', -28, 5, { rot: 90, colour: 0xc2543d }),
+  P('cargo', -22, -3.5, { rot: 90, colour: 0x3f8a5f }), P('cargo', -22, 4.5, { rot: 90, colour: 0xd0a030 }),
+  P('crate', -26.2, -11), P('crate', -26.2, 0.9),
+  P('cargo', 28, -11, { rot: 90, colour: 0x2f6aa8 }), P('cargoStack', 28, -3, { rot: 90, colour: 0x3f8a5f, colour2: 0x2f6aa8 }), P('cargo', 28, 3, { rot: 90, colour: 0x2f6aa8 }),
+  P('cargo', 22, -11, { rot: 90, colour: 0x6b4a8a }), P('crate', 26.2, -11),
+  P('cargo', -22, 24, { colour: 0x2f6aa8 }), P('cargoStack', -22, 28.5, { colour: 0xc2543d, colour2: 0xd0a030 }), P('crate', -25.5, 25.6),
+  // portal crane legs (beam + hook are decor) over a lane at z 12, a jib crane in the east
+  P('craneLeg', -22.1, 12), P('craneLeg', -11.9, 12), P('jibCrane', 24, 10),
+  P('lighthouse', 27, 26),
+  // quay furniture
+  P('mooring', -9.8, 19.5), P('mooring', 9.8, 19.5), P('mooring', -14, 31.4), P('mooring', 14, 31.4), P('mooring', -19, 31.4), P('mooring', 19, 31.4),
+  P('mooring', -6.2, 31.4, { y: 0.45 }), P('mooring', 6.2, 31.4, { y: 0.45 }),
+  P('rodRack', 15, 28), P('netPile', 17.5, 31.4), P('barrel', 13.5, 21.5), P('barrel', 14.7, 21.5), P('crate', 17.5, 22), P('crate', 17.5, 23.1, { h: 0.8 }),
+  P('boatCabin', 0, 24.6, { y: 0.9 }), P('crate', 1.4, 29, { y: 0.9, w: 0.8, d: 0.8, h: 0.8 }), P('barrel', -1.4, 29.5, { y: 0.9 }),
+  // yard
+  P('barrel', -16, 2, { w: 1.6, d: 1.6 }), P('barrel', 18, -6, { w: 1.6, d: 1.6 }), P('tyres', -17, 9), P('tyres', -17, 10.2, { h: 0.6 }), P('tyres', 17, 13), P('tyres', 15.8, 13, { h: 0.6 }),
+  P('lampPost', -5, 13), P('lampPost', 5, -13), P('lampPost', -13, -5), P('lampPost', 13, 5),
+  P('pallets', -5, 7), P('pallets', 4.5, 8.5), P('pallets', -12, -8), P('forklift', 11, -8), P('dumpster', -6.5, -12), P('bench', 7.5, 17, { rot: 90 }), P('bin', 27.5, 8),
+];
+const hbRects = hbSolids.filter((p) => !p.y && p.type !== 'lampPost').map((p) => [p.x, p.z, p.w, p.d]);
 const harbor = layout({
   name: 'Harbor Docks',
-  floor: 0xa89073, line: 0xf3e7c9, wall: 0x6f8aa3, trim: 0x3a5068, theme: 'harbor',
-  walls: [
-    [-26, -27, 12, 6], [26, -27, 12, 6], [-14, -14, 2, 8], [14, -14, 2, 8], [-28, 8, 8, 2], [28, 8, 8, 2],
+  floor: 0xa89073, line: 0xf3e7c9, wall: 0x6f8aa3, trim: 0x3a5068, theme: 'harbor', openBorder: true,
+  platformTop: 0x9a7048, platformSide: 0x4d3822,
+  walls: [[-26, -27, 12, 6], [26, -27, 12, 6], [-14, -14, 2, 8], [14, -14, 2, 8]],
+  platforms: [
+    // piers (0.45 m above the quay) either side of the central trawler, gangways up to the trawler deck, three jumpable bridge planks
+    { kind: 'floor', x: -5.5, z: 25.5, w: 2.4, d: 13, top: 0.45, bottom: 0.25, color: 0x9a7048, sideColor: 0x4d3822 },
+    { kind: 'floor', x: 5.5, z: 25.5, w: 2.4, d: 13, top: 0.45, bottom: 0.25, color: 0x9a7048, sideColor: 0x4d3822 },
+    { kind: 'floor', x: -3.1, z: 21, w: 2.4, d: 1.6, top: 0.45, bottom: 0.25, color: 0x9a7048, sideColor: 0x4d3822 },
+    { kind: 'floor', x: 0, z: 21, w: 2.4, d: 1.6, top: 0.45, bottom: 0.25, color: 0x9a7048, sideColor: 0x4d3822 },
+    { kind: 'floor', x: 3.1, z: 21, w: 2.4, d: 1.6, top: 0.45, bottom: 0.25, color: 0x9a7048, sideColor: 0x4d3822 },
+    { kind: 'floor', x: 0, z: 27, w: 4.2, d: 8.4, top: 0.9, bottom: 0.6, color: 0xb98a58, sideColor: 0x2a4666 },
+    { kind: 'ramp', x: -3.2, z: 27, w: 2.2, d: 1.6, dir: '+x', from: 0.45, to: 0.9, bottom: 0.3, color: 0xb98a58 },
+    { kind: 'ramp', x: 3.2, z: 27, w: 2.2, d: 1.6, dir: '-x', from: 0.45, to: 0.9, bottom: 0.3, color: 0xb98a58 },
+    { kind: 'floor', x: -9.2, z: 27.5, w: 2.2, d: 5, top: 0.8, bottom: 0.55, color: 0xb98a58, sideColor: 0xc9412f },
+    { kind: 'floor', x: 9.2, z: 27.5, w: 2.2, d: 5, top: 0.8, bottom: 0.55, color: 0xb98a58, sideColor: 0x3f8f9b },
   ],
-  props: [
-    // container maze, west
-    P('container', -26, -17, { rot: 90 }), P('container', -22, -12), P('container', -26, 15), P('container', -20, 21, { rot: 90 }),
-    P('container', 26, -17, { rot: 90 }), P('container', 22, -12), P('container', 22, 1), P('container', 20, 22, { rot: 90 }),
-    P('crateStack', -29, -3), P('crate', -29, -1.2), P('crate', -29, 0.0, { h: 0.8 }), P('crateStack', 29, 14), P('crate', 29, 12),
-    P('barrel', -22, 3, { w: 1.6, d: 1.6 }), P('barrel', 18, -6, { w: 1.6, d: 1.6 }), P('barrel', -8, 27), P('barrel', 8, 27),
-    P('tyres', -17, 9), P('tyres', -17, 10.2, { h: 0.6 }), P('tyres', 17, 12), P('tyres', 15.8, 12, { h: 0.6 }),
-    // fish market
-    P('stall', -9, -19, { rot: 0 }), P('stall', 9, -19), P('stall', -9, -25.5), P('stall', 9, -25.5),
-    P('crate', -4.5, -22), P('crate', 4.5, -22), P('crate', -4.5, -20.8, { h: 0.8 }), P('barrel', 4.5, -27),
-    P('boat', -9, 14), P('boat', 12, 5, { w: 1.8, d: 4.4 }), P('boat', 6, 20, { w: 4.4, d: 1.8, rot: 90 }),
-    P('bollard', -26, 28), P('bollard', -20, 28), P('bollard', -14, 28), P('bollard', 14, 28), P('bollard', 20, 28), P('bollard', 26, 28),
-    P('lampPost', -5, 13), P('lampPost', 5, -13), P('lampPost', -13, -5), P('lampPost', 13, 5),
-    P('pallets', -5, 7), P('pallets', 4.5, 8.5), P('pallets', -12, -8), P('forklift', 11, -8), P('dumpster', -6.5, -12),
-    P('bench', -8, 22.5, { rot: 0 }), P('bench', 7.5, 17.5, { rot: 90 }), P('hayBale', -31.2, 21), P('hayBale', -31.2, 22.1, { w: 1.4, d: 0.9 }),
-    P('fence', -3, 26.8, { w: 3.2 }), P('fence', 3, 26.8, { w: 3.2 }), P('bin', 27.5, 5),
-    P('hedge', -29, 29, { w: 3, d: 1 }), P('bush', 29, 28.5),
-  ],
-  zones: [
-    ['puddle', -3, -9, 4, 2.6], ['puddle', 3, 9, 4, 2.6], ['puddle', 16, 18, 4, 2.6], ['sand', -3, 30.8, 8, 2.4], ['mud', -18, -2, 4, 3],
-    ['mud', 18, -1, 4, 3],
-  ],
+  props: [hbSolids],
+  zones: [['puddle', 0, 26, 20, 12, 0.5], ['mud', -18, -2, 3, 2.4], ['mud', 18, -1, 3, 2.4], ['puddle', -3, -9, 3, 2]],
   decor: [
-    decor('water', 0, 49, { w: 160, d: 30 }), decor('water', 0, -49, { w: 160, d: 30 }),
-    decor('pavers', 0, 0, { w: 64, d: 6, colour: 0x9c8467, cell: 1.5 }),
-    decor('hazard', 0, 32.2, { w: 64, d: 0.4 }), decor('crane', -16, 36, { w: 6, d: 3, h: 13 }), decor('crane', 16, 36, { w: 6, d: 3, h: 13 }),
-    decor('hazard', -14, -9, { w: 0.4, d: 4 }), decor('hazard', 14, -9, { w: 0.4, d: 4 }),
+    decor('hbSea', 0, 0, { basin: [0, 26, 22, 12] }),
+    decor('hbPiers', 0, 0, { decks: [[-5.5, 25.5, 2.4, 13, 0.45, 0.25], [5.5, 25.5, 2.4, 13, 0.45, 0.25], [-3.1, 21, 2.4, 1.6, 0.45, 0.25, 0], [0, 21, 2.4, 1.6, 0.45, 0.25, 0], [3.1, 21, 2.4, 1.6, 0.45, 0.25, 0]] }),
+    decor('hbBoats', 0, 0, { boats: [[0, 27, 4.4, 9, 0.9, 0x2a4666, 0, 'trawler'], [-9.2, 27.5, 2.4, 5.6, 0.8, 0xc9412f, 1.7, 'dinghy'], [9.2, 27.5, 2.4, 5.6, 0.8, 0x3f8f9b, 3.1, 'dinghy']] }),
+    decor('hbRopes', 0, 0, { ropes: [[-9.8, 0.55, 19.5, -9.2, 0.85, 24.8], [9.8, 0.55, 19.5, 9.2, 0.85, 24.8], [-6.2, 0.8, 31.4, -2.0, 1.0, 30.2], [6.2, 0.8, 31.4, 2.0, 1.0, 30.2], [-14, 0.5, 31.4, -11.2, 0.3, 31]] }),
+    decor('hbCrane', -17, 12, { w: 10.2 }),
+    decor('hbShadows', 0, 0, { rects: hbRects }),
+    decor('hbSky', 0, 0, {}),
+    decor('pavers', 0, -22, { w: 40, d: 12, colour: 0xb09672, cell: 1.5 }),
+    decor('hazard', 0, 19.2, { w: 22, d: 0.4 }), decor('hazard', -14, -9, { w: 0.4, d: 4 }), decor('hazard', 14, -9, { w: 0.4, d: 4 }),
     decor('sign', -2, -29, { colour: 0xd9604c }), decor('sign', 2, -29, { colour: 0x2f86a8 }),
     decor('bunting', 0, -19, { w: 18, d: 0.2, h: 3.1 }),
-    decor('building', -40, -6, { w: 10, d: 24, h: 8, colour: 0x8aa3b8 }), decor('building', 40, -6, { w: 10, d: 24, h: 8, colour: 0xb88a7a }),
   ],
 });
 
-export const LAYOUTS = [street, metro, warehouse, park, harbor, arena];
+export const LAYOUTS = [street, metro, warehouse, park, harbor, arena, chase];

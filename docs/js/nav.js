@@ -22,7 +22,7 @@ export class Navigator {
     if (d < 0.35 && !levels) return { x: 0, z: 0 };
     let target = goal;
     if (d > 1.5 || levels || world.blocked(pos.x, pos.z, goal.x, goal.z, 0.45, 'move', py, gy)) {
-      const direct = !levels && d < 9 && !world.blocked(pos.x, pos.z, goal.x, goal.z, 0.5, 'move', py, gy) && !world.zoneOnSegment?.(pos.x, pos.z, goal.x, goal.z);
+      const direct = !levels && d < 9 && !world.blocked(pos.x, pos.z, goal.x, goal.z, 0.5, 'move', py, gy) && !world.zoneOnSegment?.(pos.x, pos.z, goal.x, goal.z, py);
       if (!direct) {
         const moved = !this.goal || dist(this.goal, goal) > 2.5 || Math.abs((this.goal.y ?? 0) - gy) > 0.6;
         if (moved || this.repath <= 0 || !this.path.length) {
@@ -42,7 +42,7 @@ export class Navigator {
               const p = this.path[i];
               if (p.via !== 'walk' && p.via !== undefined) break;
               if (Math.abs((p.y ?? 0) - py) > 0.6) break;
-              if (world.blocked(pos.x, pos.z, p.x, p.z, 0.45, 'move', py, p.y ?? py) || world.zoneOnSegment?.(pos.x, pos.z, p.x, p.z)) break;
+              if (world.blocked(pos.x, pos.z, p.x, p.z, 0.45, 'move', py, p.y ?? py) || world.zoneOnSegment?.(pos.x, pos.z, p.x, p.z, py)) break;
               target = p;
             }
           }

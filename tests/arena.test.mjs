@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { World, LAYOUTS } from '../docs/js/world.js';
 import { EDGE } from '../docs/js/navgrid.js';
 
-const arena = LAYOUTS.find((l) => l.name === 'Indoor Arena');
+const arena = LAYOUTS.find((l) => l.name === 'Gymnasium');
 const world = new World(arena);
 const { nav, N } = world;
 const L = nav.L, cellX = (c) => (c % N) + 0.5 - world.half, cellZ = (c) => ((c / N) | 0) + 0.5 - world.half;

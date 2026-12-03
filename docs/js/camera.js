@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HALF } from './world.js?v=arena1';
+import { HALF } from './world.js?v=arena2c1';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));

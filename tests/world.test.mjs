@@ -99,3 +99,34 @@ test('walls-only layouts keep working and every shipped layout is connected', ()
     for (let k = 0; k < 100; k++) { const q = world.randomOpenPoint(); assert.ok(world.isOpen(q.x, q.z)); }
   }
 });
+
+test('zones only affect feet near their own level (bridges and jumps clear hazards)', () => {
+  const w = make({ zones: [{ type: 'puddle', x: 0, z: 0, w: 6, d: 4, slow: 0.5 }, { type: 'sand', x: 20, z: 0, w: 4, d: 4, slow: 0.5, y: 2 }] });
+  assert.equal(w.zoneSlow(0, 0, 0), 0.5);
+  assert.equal(w.zoneSlow(0, 0, 0.3), 0.5);
+  assert.equal(w.zoneSlow(0, 0, 1), 1); // bridge deck / mid-jump
+  assert.equal(w.zoneOnSegment(-6, 0, 6, 0, 1), false);
+  assert.equal(w.zoneOnSegment(-6, 0, 6, 0, 0), true);
+  assert.equal(w.zoneSlow(20, 0, 2), 0.5); // zone on a raised deck
+  assert.equal(w.zoneSlow(20, 0, 0), 0.5);
+  assert.equal(w.zoneSlow(20, 0, 3), 1);
+});
+
+test('nav cost ignores ground hazards on bridge layers', () => {
+  const w = make({
+    zones: [{ type: 'puddle', x: 0, z: 0, w: 8, d: 6, slow: 0.4 }],
+    platforms: [{ x: 0, z: 0, w: 12, d: 2, top: 1, bottom: 0.7 }, { x: -7.5, z: 0, w: 3, d: 2, kind: 'ramp', dir: '+x', from: 0, to: 1 }, { x: 7.5, z: 0, w: 3, d: 2, kind: 'ramp', dir: '-x', from: 0, to: 1 }],
+  });
+  const nav = w.nav;
+  let deck = 0;
+  for (let n = 0; n < nav.h.length; n++) {
+    if (!nav.open[n]) continue;
+    const c = (n / nav.L) | 0, x = (c % w.N) + 0.5 - w.half, z = ((c / w.N) | 0) + 0.5 - w.half;
+    if (Math.abs(x) < 3 && Math.abs(z) < 0.6 && nav.h[n] > 0.9) { deck++; assert.equal(nav.cost[n], 1); }
+    if (Math.abs(x) < 3 && Math.abs(z) < 0.6 && nav.h[n] === 0) assert.ok(nav.cost[n] > 1);
+  }
+  assert.ok(deck > 0);
+  const path = w.path(-10, 0.5, 10, 0.5, 0, 0);
+  assert.ok(path.length);
+  assert.ok(path.some((q) => q.y > 0.9), 'path crosses on the bridge');
+});

@@ -6,7 +6,7 @@ Run: `npm start`, then open http://localhost:8000 (needs an HTTP server because 
 
 - **Characters** (`docs/js/character.js`): procedural jointed humanoids (hips, spine, neck, shoulders, elbows, knees, ankles). Walk-to-run blend, hip/spine counter-rotation, bob, speed lean, turn banking, idle breathing, tag reach, celebration and a frozen pose.
 - **Camera** (`docs/js/camera.js`): orbit chase camera with smoothing, look-ahead, speed FOV, auto-follow, zoom, and walls that fade when they block the view.
-- **Game** (`docs/js/main.js`, `ai.js`, `world.js`): 6 arenas (street, metro, warehouse, park, harbor and the multi-level Indoor Arena: mezzanine, bridges, tower, stage, foam obstacle course), A* CPU players with line-of-sight and 4 skill levels, tag, thaw, timer, minimap, touch/keyboard/gamepad.
+- **Game** (`docs/js/main.js`, `ai.js`, `world.js`): 7 arenas (street, metro, warehouse, park, harbor, the multi-level Gymnasium: mezzanine, bridges, tower, stage, foam obstacle course, and the Chase Tag Arena: scaffold-tube parkour course with stepped decks, a 2.4 m bridge, vault gates, slide-under bars and a spectator balcony), A* CPU players with line-of-sight and 4 skill levels, tag, thaw, timer, minimap, touch/keyboard/gamepad.
 
 ## Modes
 

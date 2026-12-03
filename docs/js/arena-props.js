@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { registerProps, tint, lerpHex, hash } from './props.js?v=render3';
 
-// Props and decor for the Indoor Arena (a trampoline-park / ninja-gym hall). Registered into props.js on import.
+// Props and decor for the Gymnasium (a trampoline-park / ninja-gym hall). Registered into props.js on import.
 // Palette: neutral light maple floor with teal / orange / yellow / purple accents on navy and white.
 export const TEAL = 0x2fa6a8, ORANGE = 0xf2994a, YELLOW = 0xf5cf47, PURPLE = 0x7b5fc7, NAVY = 0x2b3350, WHITE = 0xf4f1ea, RED = 0xe0524a, GREY = 0x8d97a8;
 export const ACCENTS = [TEAL, ORANGE, YELLOW, PURPLE];

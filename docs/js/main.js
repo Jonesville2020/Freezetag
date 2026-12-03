@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { World, LAYOUTS, SIZE, HALF } from './world.js?v=arena1';
+import { World, LAYOUTS, SIZE, HALF } from './world.js?v=arena2c1';
 import { Character, RUNNER_COLORS, SEEKER_COLOR, normalizeAppearance } from './character.js?v=avatar5';
 import { Avatar, loadAvatar } from './avatar.js?v=trav1';
 import { CharacterStudio } from './studio.js?v=avatar5';
@@ -19,6 +19,7 @@ import { createExitMarker, MAZE_ATMOSPHERE } from './maze-decor.js?v=maze2';
 import { MazeMonster } from './maze-monster.js?v=monster1';
 import { createSeries, startSeriesRound, updateSeries, seriesTag, standings, seriesLeaders } from './modes.js';
 import { holdDirection } from './steering.js';
+import { applyAtmosphere } from './atmosphere.js?v=atmo1';
 import { initMotion, stepEntity, fixup, settle } from './traversal.js?v=trav1';
 
 const $ = (id) => document.getElementById(id);
@@ -174,6 +175,7 @@ function setPlayers(n) {
   layout();
 }
 
+const DUST = { park: 0x9cbf74, gym: 0xefe2c6 }; // footstep puffs: grass blades / chalky court
 function startMatch(config, avatarAsset = null) {
   if (game.matchGroup) {
     scene.remove(game.matchGroup);
@@ -222,10 +224,22 @@ function startMatch(config, avatarAsset = null) {
   scene.fog.near = game.maze ? MAZE_ATMOSPHERE.near : 45;
   scene.fog.far = game.maze ? MAZE_ATMOSPHERE.far : 110;
   // Indoor hall: bright warm-white lighting, dark navy beyond the walls, no distance haze.
-  const indoor = !game.maze && game.world.layout.theme === 'arena';
+  const indoor = !game.maze && game.world.layout.theme === 'gym';
   if (indoor) { scene.background.set(0x1b2438); scene.fog.color.set(0x1b2438); scene.fog.near = 120; scene.fog.far = 260; }
   hemi.color.set(indoor ? 0xfff6e6 : 0xcfe8ff); hemi.groundColor.set(indoor ? 0xb7a99a : 0x3a3348); hemi.intensity = indoor ? 1.5 : 1.1;
   sun.color.set(indoor ? 0xfff2dd : 0xfff1d6); sun.intensity = indoor ? 1.9 : 2.2;
+  if (!game.maze && game.world.layout.theme === 'park') {
+    // sunny afternoon: sky-dome horizon colour as fog, warm sun, green bounce light from the lawn
+    scene.background.set(0xa9cfe0); scene.fog.color.set(0xa9cfe0); scene.fog.near = 55; scene.fog.far = 125;
+    hemi.groundColor.set(0x5a7a46); sun.color.set(0xffe8c2); sun.intensity = 2.3;
+  }
+  // Chase Tag Arena: dark venue, bright spot-lit court.
+  if (!game.maze && game.world.layout.theme === 'chase') {
+    scene.background.set(0x0a1020); scene.fog.color.set(0x0a1020); scene.fog.near = 90; scene.fog.far = 190;
+    hemi.color.set(0x8fa0c8); hemi.groundColor.set(0x1a1d2a); hemi.intensity = 0.65;
+    sun.color.set(0xffffff); sun.intensity = 3.0;
+  }
+  if (!game.maze) applyAtmosphere(game.world.layout, { scene, hemi, sun }); else applyAtmosphere(null, { scene, hemi, sun });
   game.entities = [];
   game.particles = [];
 
@@ -453,7 +467,7 @@ function step(dt) {
         mul = e.lastMul ?? 1;
       }
     }
-    const zoneTarget = world.zoneSlow(e.pos.x, e.pos.z);
+    const zoneTarget = world.zoneSlow(e.pos.x, e.pos.z, e.y ?? 0);
     e.zoneMul = (e.zoneMul ?? 1) + (zoneTarget - (e.zoneMul ?? 1)) * (1 - Math.exp(-8 * dt));
     mul *= e.zoneMul * (e.stumble > 0 ? STUMBLE_MUL : 1);
     const cmd = e.cmd ??= {};
@@ -468,7 +482,7 @@ function step(dt) {
     if (events.length) handleMotionEvents(e, events);
     if (e.sliding) {
       e.dust = (e.dust ?? 0) - dt;
-      if (e.dust <= 0) { e.dust = 0.08; const seen = seenByAll(e); if (seen.some(Boolean)) burst(e.pos.x, e.pos.z, 0xd9c7a6, seen, 2, e.y + 0.08); }
+      if (e.dust <= 0) { e.dust = 0.08; const seen = seenByAll(e); if (seen.some(Boolean)) burst(e.pos.x, e.pos.z, DUST[world.layout.theme] ?? 0xd9c7a6, seen, 2, e.y + 0.08); }
     }
     if (zoneTarget < 0.95 && !e.inZone) sfx.splash(e.pos);
     e.inZone = zoneTarget < 0.95;

@@ -1,10 +1,12 @@
 import * as THREE from 'three';
-import { LAYOUTS } from './maps.js?v=arena1';
+import { LAYOUTS } from './maps.js?v=city2';
 import { buildProp } from './props.js?v=render3';
 import { buildMazeVisuals, grassTexture } from './maze-decor.js?v=maze2';
 import { STAND_H, makePlatform, platformHeight, blocksAt, groundHeight, ceilingAt, fits, STEP_UP } from './heightfield.js?v=trav1';
 import { buildPlatformMeshes } from './platform-meshes.js?v=trav2';
-import { cellStatus, buildNav, findPath } from './navgrid.js?v=trav1';
+import { cellStatus, buildNav, findPath } from './navgrid.js?v=trav2';
+import { mergeStatic } from './merge-static.js?v=merge1';
+import { parkGrassTexture } from './surface-textures.js?v=surf1';
 
 export const SIZE = 64;
 export const HALF = SIZE / 2;
@@ -13,7 +15,7 @@ export const WALL_H = 2.6;
 export { LAYOUTS };
 
 // Layout schema: { name, floor, line, wall, trim, walls: [[x,z,w,d]], props: [{type,x,z,w,d,h,sight?,soft?,traverse?}],
-// zones: [{type,x,z,w,d,slow}], decor: [{type,x,z,w,d,h}] (visual only) }.
+// zones: [{type,x,z,w,d,slow,y?}] (y = deck height the zone sits at; it only affects feet at y <= zone.y + 0.3), decor: [{type,x,z,w,d,h}] (visual only) }.
 // Obstacle height classes (traverse metadata is reserved for future vault/climb/slide; nothing uses it yet):
 //   low  h<1.1   blocks movement only (can see/tag over)    traverse 'vault'
 //   mid  h<1.7   blocks movement; blocks sight when h>=1.5   traverse 'climb'
@@ -76,7 +78,7 @@ export class World {
     this.sightRects = this.obstacles.filter((o) => o.blocksSight);
     this.tagRects = this.sightRects.filter((o) => !o.soft);
     this.softRects = this.obstacles.filter((o) => o.soft);
-    this.zones = (this.layout.zones ?? []).map((z) => ({ ...makeRect(z.x, z.z, z.w, z.d), type: z.type, slow: z.slow ?? 0.5 }));
+    this.zones = (this.layout.zones ?? []).map((z) => ({ ...makeRect(z.x, z.z, z.w, z.d), type: z.type, slow: z.slow ?? 0.5, y: z.y ?? 0, custom: !!z.custom }));
     this.#buildBroadphase();
     this.group = new THREE.Group();
     this.wallMeshes = [];
@@ -102,15 +104,15 @@ export class World {
   }
 
   #buildMeshes() {
-    const L = this.layout, indoor = L.theme === 'arena';
+    const L = this.layout, indoor = L.theme === 'gym';
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(SIZE, SIZE),
-      new THREE.MeshStandardMaterial({ color: L.floor, roughness: 0.95, map: L.maze ? grassTexture() : null }),
+      new THREE.MeshStandardMaterial({ color: L.floor, roughness: 0.95, map: L.maze ? grassTexture() : L.theme === 'park' ? parkGrassTexture() : null }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.group.add(floor);
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: L.maze ? 0x3f6a43 : indoor ? 0x2b3350 : 0x698b77, roughness: 1 }));
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: L.maze ? 0x3f6a43 : indoor ? 0x2b3350 : L.theme === 'chase' ? 0x0c111d : 0x698b77, roughness: 1 }));
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -0.02;
     outer.receiveShadow = true;
@@ -189,20 +191,22 @@ export class World {
     if (!L.maze) for (const r of this.wallRects) addWall(r.x, r.z, r.w, r.d);
 
     for (const z of this.zones) {
+      if (z.custom) continue; // the layout draws its own hazard decor (see maps.js)
       const mat = new THREE.MeshBasicMaterial({
         color: ZONE_COLORS[z.type] ?? 0x888888, map: zoneTexture(), transparent: true, opacity: 0.6, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
       });
       const decal = new THREE.Mesh(new THREE.PlaneGeometry(z.w, z.d), mat);
       decal.rotation.x = -Math.PI / 2;
-      decal.position.set(z.x, 0.065, z.z);
+      decal.position.set(z.x, z.y + 0.065, z.z);
       this.group.add(decal);
     }
+    const staticObjs = [];
     for (const o of this.obstacles) {
       if (o.kind !== 'prop') continue;
       const obj = buildProp(o.prop, L);
       obj.position.set(o.x, o.base, o.z);
-      obj.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
+      obj.traverse((m) => { if (m.isMesh) { m.castShadow = !m.userData.noCast; m.receiveShadow = true; } });
       if (o.cls === 'tall' && !o.soft) {
         // Tall props fade like walls when they block the chase camera; give them private materials.
         const mats = [];
@@ -215,6 +219,7 @@ export class World {
         this.wallMeshes.push(obj);
       }
       if (obj.userData.animate) this.animated.push(obj);
+      else if (!obj.userData.fadeMats) staticObjs.push(obj);
       this.group.add(obj);
     }
     for (const [i, dec] of (this.layout.decor ?? []).entries()) {
@@ -229,14 +234,16 @@ export class World {
       }
       if (obj.userData.animate) this.animated.push(obj);
       if (obj.userData.fadeMats && obj.userData.bounds) this.wallMeshes.push(obj);
+      else if (!obj.userData.animate) staticObjs.push(obj);
       this.group.add(obj);
     }
+    mergeStatic(this.group, staticObjs);
     // Perimeter walls are visual only; resolve() clamps to the arena bounds.
     const t = 1.5;
-    addWall(0, -HALF - t / 2, SIZE + t * 2, t, WALL_H + 0.6, true);
-    addWall(0, HALF + t / 2, SIZE + t * 2, t, WALL_H + 0.6, true);
-    addWall(-HALF - t / 2, 0, t, SIZE, WALL_H + 0.6, true);
-    addWall(HALF + t / 2, 0, t, SIZE, WALL_H + 0.6, true);
+    if (!L.openBorder) addWall(0, -HALF - t / 2, SIZE + t * 2, t, WALL_H + 0.6, true);
+    if (!L.openBorder) addWall(0, HALF + t / 2, SIZE + t * 2, t, WALL_H + 0.6, true);
+    if (!L.openBorder) addWall(-HALF - t / 2, 0, t, SIZE, WALL_H + 0.6, true);
+    if (!L.openBorder) addWall(HALF + t / 2, 0, t, SIZE, WALL_H + 0.6, true);
   }
 
   // Drives prop animations (fountain shimmer, swings); t = seconds.
@@ -328,20 +335,21 @@ export class World {
   }
 
   // Movement multiplier at a point: the strongest zone, or a little drag inside soft props such as bushes.
-  zoneSlow(x, z) {
+  // `y` is the feet height: hazards only affect you when you are down at their level (bridges and jumps clear them).
+  zoneSlow(x, z, y = 0) {
     let m = 1;
-    for (const q of this.zones) if (x >= q.minX && x <= q.maxX && z >= q.minZ && z <= q.maxZ && q.slow < m) m = q.slow;
-    for (const o of this.softRects) if (x >= o.minX && x <= o.maxX && z >= o.minZ && z <= o.maxZ && SOFT_SLOW < m) m = SOFT_SLOW;
+    for (const q of this.zones) if (y <= (q.y ?? 0) + 0.3 && x >= q.minX && x <= q.maxX && z >= q.minZ && z <= q.maxZ && q.slow < m) m = q.slow;
+    if (y <= 0.5) for (const o of this.softRects) if (x >= o.minX && x <= o.maxX && z >= o.minZ && z <= o.maxZ && SOFT_SLOW < m) m = SOFT_SLOW;
     return m;
   }
 
   // True if any zone lies along the segment (sampled every metre).
-  zoneOnSegment(ax, az, bx, bz) {
+  zoneOnSegment(ax, az, bx, bz, y = 0) {
     if (!this.zones.length) return false;
     const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
     for (let i = 0; i <= n; i++) {
       const t = i / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-      for (const q of this.zones) if (x >= q.minX && x <= q.maxX && z >= q.minZ && z <= q.maxZ) return true;
+      for (const q of this.zones) if (y <= (q.y ?? 0) + 0.3 && x >= q.minX && x <= q.maxX && z >= q.minZ && z <= q.maxZ) return true;
     }
     return false;
   }

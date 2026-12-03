@@ -101,7 +101,14 @@ export function buildNav(world) {
     }
   }
   start[cells * L] = to.length;
-  return { L, h, open, start, to: Int32Array.from(to), kind: Uint8Array.from(kind), dh: Float32Array.from(dh), span: Float32Array.from(span) };
+  // Per-node move cost: hazards only slow nodes at their own level, so bridges over a pond are free.
+  const cost = new Float32Array(cells * L).fill(1);
+  for (let n = 0; n < cells * L; n++) {
+    if (!open[n]) continue;
+    const c = (n / L) | 0;
+    cost[n] = 1 / world.zoneSlow(cx(c % N), cz((c / N) | 0), h[n]);
+  }
+  return { L, h, open, cost, start, to: Int32Array.from(to), kind: Uint8Array.from(kind), dh: Float32Array.from(dh), span: Float32Array.from(span) };
 }
 
 // Node nearest (x, z) at about height y: the first open cell in rings around it (like nearestOpen), slot closest in height.
@@ -164,7 +171,6 @@ export function findPath(world, ax, az, bx, bz, ay = 0, by = 0, opts = DEFAULT_C
     if (closed[cur]) continue;
     closed[cur] = 1;
     if (cur === goal) break;
-    const cc = (cur / L) | 0;
     for (let e = nav.start[cur]; e < nav.start[cur + 1]; e++) {
       const n = nav.to[e], k = nav.kind[e];
       if (closed[n]) continue;
@@ -174,7 +180,7 @@ export function findPath(world, ax, az, bx, bz, ay = 0, by = 0, opts = DEFAULT_C
       else if (k === EDGE.drop) extra = 1 - 0.4 * nav.dh[e];
       if (extra === Infinity) continue;
       const nc = (n / L) | 0;
-      const cost = g[cur] + nav.span[e] * (world.cost[nc] + world.cost[cc]) / 2 + extra;
+      const cost = g[cur] + nav.span[e] * (nav.cost[n] + nav.cost[cur]) / 2 + extra;
       if (cost < g[n]) {
         g[n] = cost; from[n] = cur; via[n] = k;
         push([cost + Math.hypot(gi - (nc % N), gj - ((nc / N) | 0)), n]);
