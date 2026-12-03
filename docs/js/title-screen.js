@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Avatar, loadAvatar } from './avatar.js?v=trav1';
+import { Avatar, loadAvatar } from './avatar.js?v=avatar7';
 import { createTitleScene } from './title-scene.js?v=hub6';
 import { MODES, modeById, cycleIndex, swipeDirection } from './title-modes.js?v=hub6';
 

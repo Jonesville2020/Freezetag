@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { World, LAYOUTS, SIZE, HALF } from './world.js?v=arena2c1';
-import { Character, RUNNER_COLORS, SEEKER_COLOR, normalizeAppearance } from './character.js?v=avatar5';
-import { Avatar, loadAvatar } from './avatar.js?v=trav1';
-import { CharacterStudio } from './studio.js?v=avatar5';
-import { ROSTER, loadAppearance, resolveAppearance, presetOf, assignCpus } from './roster.js?v=avatar5';
-import { NameTag } from './nametag.js?v=avatar5';
+import { Character, RUNNER_COLORS, SEEKER_COLOR, normalizeAppearance } from './character.js?v=avatar7';
+import { Avatar, loadAvatar } from './avatar.js?v=avatar7';
+import { CharacterStudio } from './studio.js?v=avatar7';
+import { ROSTER, loadAppearance, resolveAppearance, presetOf, assignCpus } from './roster.js?v=avatar7';
+import { NameTag } from './nametag.js?v=avatar7';
 import { ChaseCamera } from './camera.js?v=trav2';
 import { Input } from './input.js?v=trav1';
 import { Brain, LEVELS } from './ai.js?v=trav1';

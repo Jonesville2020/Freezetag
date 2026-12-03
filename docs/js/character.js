@@ -35,8 +35,8 @@ export const TOP_STYLES = ['tee', 'striped', 'hoodie', 'jacket'];
 export const BOTTOM_STYLES = ['pants', 'shorts', 'skirt'];
 // Extra options for the supplied character only (the procedural one ignores them).
 export const AVATAR_HAIR_STYLES = [...HAIR_STYLES, 'afro', 'mohawk', 'braid'];
-export const AVATAR_TOP_STYLES = [...TOP_STYLES, 'tank', 'sweater', 'jersey'];
-export const AVATAR_BOTTOM_STYLES = [...BOTTOM_STYLES, 'joggers'];
+export const AVATAR_TOP_STYLES = [...TOP_STYLES, 'tank', 'sweater', 'jersey', 'varsity', 'crop'];
+export const AVATAR_BOTTOM_STYLES = [...BOTTOM_STYLES, 'joggers', 'cargo', 'leggings'];
 export const ACCESSORY_STYLES = ['none', 'glasses', 'sunglasses', 'headphones', 'backpack', 'scarf', 'wristbands', 'cape'];
 
 export function normalizeAppearance(value = {}) {

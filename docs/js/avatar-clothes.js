@@ -1,17 +1,22 @@
 import * as THREE from 'three';
-import { findSkinnedMesh, attachToBone, registerTint } from './outfit.js?v=avatar5';
+import { findSkinnedMesh, attachToBone, registerTint } from './outfit.js?v=avatar7';
 
-// Garments are shells cut from the character's own skinned geometry (same skeleton,
-// same weights), pushed outwards along smoothed normals so they deform with every
-// animation. Baked garments (tee, striped, jersey, shorts) need nothing here.
-// All lengths below are in mesh units (1 unit = model scale metres, ~1.21 m).
+// Streetwear / athletic wardrobe. Garments are shells cut from the character's own skinned
+// geometry (same skeleton, same weights), pushed outwards along smoothed normals so they follow
+// every animation without clipping. Colour-blocking is exact: shells are split along planes /
+// rectangles (clip) and every triangle gets a palette role, written to one vertex attribute,
+// so a whole garment (panels, stripes, number prints, ribbing) is a single draw call.
+// All lengths are in mesh units (bind-pose character, ~1.4 tall).
 
 const cache = new WeakMap();   // source geometry -> prepared data + built garments
-const textures = {};
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(1, 0, 0);
+
+// Palette slots a vertex can use. +RIB adds fine ribbing to a slot.
+const R = { main: 0, trim: 1, alt: 2, light: 3, dark: 4, metal: 5, shade: 6, skin: 7, ink: 8 };
+const RIB = 10;
 
 // ---------------------------------------------------------------- source data
 function prepare(mesh) {
@@ -83,11 +88,13 @@ function lerpVert(a, b, t, cut) {
 }
 
 let cutCounter = 1;
-// Splits triangles by f(v) >= 0 (keep) / < 0 (drop). New vertices carry a cut id.
+// Splits triangles by f(v) >= 0 (keep) / < 0 (drop). New vertices carry a cut id; roles carry over.
 function clip(tris, f) {
   const cut = cutCounter++;
   const keep = [], drop = [];
-  const fan = (poly, out) => { for (let i = 1; i < poly.length - 1; i++) out.push([poly[0], poly[i], poly[i + 1]]); };
+  const fan = (poly, out, role) => {
+    for (let i = 1; i < poly.length - 1; i++) { const t = [poly[0], poly[i], poly[i + 1]]; t.role = role; out.push(t); }
+  };
   for (const t of tris) {
     const fv = t.map(f);
     if (fv.every((x) => x >= 0)) { keep.push(t); continue; }
@@ -101,7 +108,7 @@ function clip(tris, f) {
         pk.push(c); pd.push(c);
       }
     }
-    fan(pk, keep); fan(pd, drop);
+    fan(pk, keep, t.role); fan(pd, drop, t.role);
   }
   return { keep, drop, cut };
 }
@@ -113,12 +120,16 @@ function clipAll(tris, fns) {
 }
 
 function finish(tris, offset, move) {
-  return tris.map((t) => t.map((v) => {
-    const c = { ...v, p: v.p.clone(), n: v.n.clone(), uv: [...v.uv] };
-    c.p.addScaledVector(c.n, offset(v));
-    move?.(c, v);
-    return c;
-  }));
+  return tris.map((t) => {
+    const out = t.map((v) => {
+      const c = { ...v, p: v.p.clone(), n: v.n.clone(), uv: [...v.uv] };
+      c.p.addScaledVector(c.n, offset(v));
+      move?.(c, v);
+      return c;
+    });
+    out.role = t.role;
+    return out;
+  });
 }
 
 // Splits the longest edge of every triangle until all edges are <= maxEdge.
@@ -135,13 +146,15 @@ function subdivide(tris, maxEdge) {
     if (best <= maxEdge) { out.push(t); continue; }
     const a = t[k], b = t[(k + 1) % 3], c = t[(k + 2) % 3];
     const m = lerpVert(a, b, 0.5, 0);
-    stack.push([a, m, c], [m, b, c]);
+    const t1 = [a, m, c], t2 = [m, b, c];
+    t1.role = t2.role = t.role;
+    stack.push(t1, t2);
   }
   return out;
 }
 
 // Closes the open edge left by clip(): a thin strip folded back towards the body.
-function rim(tris, cuts, depth) {
+function rim(tris, cuts, depth, role = R.main) {
   const out = [];
   const set = new Set(cuts);
   for (const t of tris) {
@@ -159,14 +172,30 @@ function rim(tris, cuts, depth) {
       const q = [mk(a, 0), mk(b, 0), mk(b, 1), mk(a, 1)];
       const nrm = q[1].p.clone().sub(q[0].p).cross(q[3].p.clone().sub(q[0].p));
       if (nrm.dot(o) < 0) q.reverse();
-      out.push([q[0], q[1], q[2]], [q[0], q[2], q[3]]);
+      const t1 = [q[0], q[1], q[2]], t2 = [q[0], q[2], q[3]];
+      t1.role = t2.role = role;
+      out.push(t1, t2);
     }
   }
   return out;
 }
 
-// u wraps around `axis`; triangles straddling the seam are re-based so stripes stay intact.
-function cylinderUV(tris, origin, axis, ref, cols, rows) {
+const setRole = (tris, role) => { for (const t of tris) t.role = role; return tris; };
+
+// Applies colour rules in order: triangles fully inside f >= 0 take the role, edges are cut exactly.
+function paint(tris, rules) {
+  let rest = tris;
+  const done = [];
+  for (const r of rules) {
+    const { keep, drop } = clip(rest, r.f);
+    done.push(...setRole(keep, r.role));
+    rest = drop;
+  }
+  return [...done, ...rest];
+}
+
+// u wraps around `axis` so ribbing runs along the garment edge.
+function cylinderUV(tris, origin, axis, ref, cols) {
   const ax = axis.clone().normalize();
   const e1 = ref.clone().addScaledVector(ax, -ref.dot(ax)).normalize();
   const e2 = ax.clone().cross(e1);
@@ -176,18 +205,18 @@ function cylinderUV(tris, origin, axis, ref, cols, rows) {
       return Math.atan2(d.dot(e2), d.dot(e1)) / (Math.PI * 2) * cols;
     });
     if (Math.max(...us) - Math.min(...us) > cols / 2) us.forEach((u, i) => { if (u < 0) us[i] += cols; });
-    t.forEach((v, i) => { v.uv = [us[i], v.p.clone().sub(origin).dot(ax) * rows]; });
+    t.forEach((v, i) => { v.uv = [us[i], 0]; });
   }
 }
 
 function toGeometry(tris) {
   const n = tris.length * 3;
-  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2), role = new Float32Array(n);
   const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
   let i = 0;
   for (const t of tris) for (const v of t) {
     pos.set([v.p.x, v.p.y, v.p.z], i * 3); nor.set([v.n.x, v.n.y, v.n.z], i * 3);
-    uv.set(v.uv, i * 2); si.set(v.si, i * 4); sw.set(v.sw, i * 4);
+    uv.set(v.uv, i * 2); si.set(v.si, i * 4); sw.set(v.sw, i * 4); role[i] = t.role ?? 0;
     i++;
   }
   const g = new THREE.BufferGeometry();
@@ -196,6 +225,7 @@ function toGeometry(tris) {
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+  g.setAttribute('aRole', new THREE.BufferAttribute(role, 1));
   g.computeBoundingSphere();
   return g;
 }
@@ -222,8 +252,8 @@ function surfacePoint(tris, axis, a, b, side = 1) {
   return { p, n: best.n };
 }
 
-// Flat ribbon lying on a surface (zippers, side stripes, drawstrings), skinned like the nearest body vertex.
-function ribbon(info, pts, wdir, width, lift) {
+// Flat ribbon lying on a surface (zippers, drawstrings), skinned like the nearest body vertex.
+function ribbon(info, pts, wdir, width, lift, role) {
   const tris = [];
   const mk = (pt, s) => {
     const p = pt.p.clone().addScaledVector(wdir, s * width / 2).addScaledVector(pt.n, lift);
@@ -237,61 +267,84 @@ function ribbon(info, pts, wdir, width, lift) {
     for (const t of [[l0, r0, l1], [r0, r1, l1]]) {
       const nrm = t[1].p.clone().sub(t[0].p).cross(t[2].p.clone().sub(t[0].p));
       if (nrm.dot(pts[i].n) < 0) t.reverse();
+      t.role = role;
       tris.push(t);
     }
   }
   return tris;
 }
 
-// ---------------------------------------------------------------- textures / materials
-function canvasTexture(kind) {
-  if (textures[kind] || typeof document === 'undefined') return textures[kind] ?? null;
-  const size = 64, c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d');
-  g.fillStyle = '#9a9a9a'; g.fillRect(0, 0, size, size);
-  if (kind === 'rib') {
-    const grad = g.createLinearGradient(0, 0, size, 0);
-    grad.addColorStop(0, '#6a6a6a'); grad.addColorStop(0.5, '#ffffff'); grad.addColorStop(1, '#6a6a6a');
-    g.fillStyle = grad; g.fillRect(0, 0, size, size);
-  } else {
-    // chunky stockinette: rows of V stitches
-    for (let row = 0; row < 4; row++) {
-      for (let col = 0; col < 4; col++) {
-        const x = col * 16, y = row * 16;
-        g.fillStyle = '#ffffff';
-        g.beginPath();
-        g.moveTo(x + 1, y + 1); g.lineTo(x + 8, y + 15); g.lineTo(x + 15, y + 1);
-        g.lineTo(x + 11, y + 1); g.lineTo(x + 8, y + 8); g.lineTo(x + 5, y + 1);
-        g.closePath(); g.fill();
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  return (textures[kind] = tex);
+// A raised patch (pocket, badge): the part of `tris` inside f, lifted off the surface with a closed edge.
+function patch(tris, f, lift, role, depth = 0.008) {
+  const { keep, cut } = clip(tris, f);
+  const raised = finish(keep, () => lift);
+  setRole(raised, role);
+  return [...raised, ...rim(raised, [cut], depth, role)];
 }
 
-function makeMaterial(def, avatar, group) {
+// ---------------------------------------------------------------- colour helpers
+const INK = new THREE.Color('#1c2130'), CREAM = new THREE.Color('#f3f0e8'), STEEL = new THREE.Color('#c9ced6');
+const lumOf = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+const hsl = new THREE.Color();
+
+// Second tone of a colour: lighter for dark colours, deeper for light ones, hue kept.
+function toneOf(c) {
+  c.getHSL(hsl);
+  const out = new THREE.Color();
+  if (hsl.l > 0.52) out.setHSL(hsl.h, Math.min(1, hsl.s * 1.05), hsl.l * 0.62);
+  else out.setHSL(hsl.h, hsl.s * 0.9, Math.min(0.82, hsl.l + 0.3));
+  return out;
+}
+
+// Accent that always reads against `base`.
+function trimFor(accent, base) {
+  const d = Math.abs(lumOf(accent) - lumOf(base));
+  const hue = (c) => { c.getHSL(hsl); return [hsl.h, hsl.s]; };
+  const [ha, sa] = hue(accent), [hb, sb] = hue(base);
+  const close = Math.min(Math.abs(ha - hb), 1 - Math.abs(ha - hb)) < 0.06 && sa > 0.2 && sb > 0.2;
+  if (d < 0.1 || (close && d < 0.2)) return (lumOf(base) > 0.3 ? INK : CREAM).clone();
+  return accent.clone();
+}
+
+function makePalette(avatar, group) {
   const look = avatar.look;
-  const base = new THREE.Color(group === 'top' ? look.shirt : look.pants);
-  const color = {
-    main: () => base.clone().multiplyScalar(def.shade ?? 1),
-    dark: () => base.clone().multiplyScalar(0.78),
-    trim: () => new THREE.Color(look.accent),
-    skin: () => new THREE.Color(look.skin),
-    zip: () => new THREE.Color(0xc9ced6),
-  }[def.mat]();
-  const tex = def.tex ? canvasTexture(def.tex) : null;
-  const m = new THREE.MeshStandardMaterial({
-    color, roughness: def.mat === 'zip' ? 0.35 : 0.88, metalness: def.mat === 'zip' ? 0.8 : 0,
-    side: def.double ? THREE.DoubleSide : THREE.FrontSide,
-  });
-  if (group === 'top' && def.mat !== 'skin' && def.mat !== 'zip') {
-    registerTint(avatar, def.mat === 'trim' ? 'trim' : 'shirt', m.color, def.mat === 'dark' ? 0.78 : def.mat === 'main' ? def.shade ?? 1 : 1);
+  const main = new THREE.Color(group === 'top' ? look.shirt : group === 'shoe' ? look.shoe : look.pants);
+  const accent = new THREE.Color(look.accent);
+  const pal = [
+    main, trimFor(accent, main), toneOf(main), CREAM.clone(), INK.clone(), STEEL.clone(),
+    main.clone().multiplyScalar(0.84), new THREE.Color(look.skin), (lumOf(main) > 0.32 ? INK : CREAM).clone(),
+  ];
+  if (group === 'top') {
+    // Seekers: the shirt becomes red, its second tone a deep red, accents cream (see outfit.js).
+    registerTint(avatar, 'shirt', pal[R.main]);
+    registerTint(avatar, 'trim', pal[R.trim]);
+    registerTint(avatar, 'shirt', pal[R.alt], 0.58);
+    registerTint(avatar, 'shirt', pal[R.shade], 0.86);
+    registerTint(avatar, 'ink', pal[R.ink]);
   }
-  if (tex) { m.map = tex; m.bumpMap = tex; m.bumpScale = def.tex === 'knit' ? 3 : 1.4; }
+  return pal;
+}
+
+function makeMaterial(avatar, group, pal, double) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0, side: double ? THREE.DoubleSide : THREE.FrontSide });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uPal = { value: pal };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aRole;\nvarying float vRole;\nvarying float vRibU;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRole = aRole; vRibU = uv.x;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vRole;\nvarying float vRibU;\nuniform vec3 uPal[9];')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  int code = int(vRole + 0.5);
+  int rib = code / 10;
+  int slot = code - rib * 10;
+  vec3 c = uPal[slot];
+  if (rib == 1) c *= 0.9 + 0.1 * sin(vRibU * 6.2831853 * 1.0);
+  diffuseColor.rgb = c;
+}`);
+  };
+  m.customProgramCacheKey = () => 'garment-v2';
   return m;
 }
 
@@ -306,6 +359,37 @@ function skinnedMesh(source, geometry, material) {
   return mesh;
 }
 
+// ---------------------------------------------------------------- region tests / patterns
+const rect = (cx, cy, w, h, face) => (v) => Math.min(w / 2 - Math.abs(v.p.x - cx), h / 2 - Math.abs(v.p.y - cy), face * (v.p.z + 0.045) - 0.02);
+const band = (lo, hi, fn) => (v) => Math.min(fn(v) - lo, hi - fn(v));
+
+const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+// Seven-segment number print; sx is the screen-space centre so it reads left to right for a viewer facing that side.
+function numberRules(text, sx, cy, h, face, role) {
+  const w = h * 0.56, t = h * 0.2, gap = w * 0.4, rules = [];
+  const total = text.length * w + (text.length - 1) * gap;
+  [...text].forEach((ch, i) => {
+    const c0 = sx - total / 2 + w / 2 + i * (w + gap);
+    const seg = {
+      a: [0, h / 2 - t / 2, w, t], d: [0, -h / 2 + t / 2, w, t], g: [0, 0, w, t],
+      f: [-w / 2 + t / 2, h / 4, t, h / 2], b: [w / 2 - t / 2, h / 4, t, h / 2],
+      e: [-w / 2 + t / 2, -h / 4, t, h / 2], c: [w / 2 - t / 2, -h / 4, t, h / 2],
+    };
+    for (const k of SEG[ch]) {
+      const [ox, oy, sw, sh] = seg[k];
+      const x = face > 0 ? -(c0 + ox) : c0 + ox;
+      rules.push({ f: rect(x, cy + oy, sw, sh, face), role });
+    }
+  });
+  return rules;
+}
+
+const numberFor = (look) => {
+  let h = 7;
+  for (const ch of `${look.preset}${look.skin}${look.hair}`) h = (h * 31 + ch.charCodeAt(0)) % 997;
+  return String(1 + (h % 98));
+};
+
 // ---------------------------------------------------------------- tops
 const TORSO_BONES = new Set(['Hips', 'Spine', 'Spine01', 'Spine02', 'neck']);
 const ARM_PARTS = ['Shoulder', 'Arm', 'ForeArm', 'Hand'];
@@ -319,151 +403,252 @@ const upperTag = (v) => {
 function armFrame(info, side) {
   const a = info.bones[`${side}Arm`], e = info.bones[`${side}ForeArm`], h = info.bones[`${side}Hand`];
   const axis = h.clone().sub(e).normalize();
-  const length = h.distanceTo(e);
-  return { origin: a, elbow: e, axis, length, upper: e.clone().sub(a).normalize() };
+  return { origin: a, elbow: e, hand: h, axis, length: h.distanceTo(e), upper: e.clone().sub(a).normalize() };
 }
 
-// Builds the shell for a top: body + sleeves, with hem / cuff / neck bands.
-function upperShell(info, spec) {
-  const frames = { Left: armFrame(info, 'Left'), Right: armFrame(info, 'Right') };
-  const wristDist = (v) => {
-    const f = frames[v.tag];
-    return f.elbow.clone().addScaledVector(f.axis, f.length * spec.wrist).sub(v.p).dot(f.axis);
-  };
-  const isTorso = (v) => v.tag === 'torso';
-  const fns = [
-    (v) => (isTorso(v) ? v.p.y - spec.hem : 1),
-    (v) => (isTorso(v) ? spec.neckTop - v.p.y : 1),
-    (v) => (isTorso(v) ? 1 : wristDist(v)),
-  ];
-  const { tris, cuts } = clipAll(regionTris(info, upperTag), fns);
-
-  const split = clip(tris, (v) => (isTorso(v)
-    ? Math.min(v.p.y - (spec.hem + spec.hemBand), spec.neckTop - spec.neckBand - v.p.y)
-    : wristDist(v) - spec.cuffBand));
-  const bodyOff = (v) => {
-    if (!isTorso(v)) return lerp(spec.cuffOff, spec.off * 0.8, smooth(spec.cuffBand, spec.cuffBand + 0.06, wristDist(v)));
-    const o = lerp(spec.hemOff, spec.off, smooth(spec.hem + spec.hemBand, spec.hem + spec.hemBand + spec.hemRamp, v.p.y));
-    return lerp(spec.neckOff, o, smooth(spec.neckTop - spec.neckBand, spec.neckTop - spec.neckBand - 0.05, v.p.y));
-  };
-  const bandOff = (v) => 0.0015 + (!isTorso(v) ? spec.cuffOff
-    : v.p.y < (spec.hem + spec.neckTop) / 2 ? spec.hemOff : spec.neckOff);
-  const bodyFin = finish(split.keep, bodyOff);
-  const bandFin = finish(split.drop, bandOff);
-  return {
-    frames, bodyFin, bandFin, cuts,
-    bandRim: rim(bandFin, cuts.slice(0, 3), 0.012),
-  };
-}
-
-function mapUV(shell, bodyCols, bandCols, cell, bandRows) {
-  const origin = new THREE.Vector3(0, 0, -0.03);
-  const torso = (tris) => tris.filter((t) => t[0].tag === 'torso');
-  cylinderUV(torso(shell.bodyFin), origin, Y, Z, bodyCols, 1 / cell);
-  cylinderUV(torso(shell.bandFin), origin, Y, Z, bandCols, bandRows);
-  for (const side of ['Left', 'Right']) {
-    const f = shell.frames[side];
-    const arm = (tris) => tris.filter((t) => t[0].tag === side);
-    cylinderUV(arm(shell.bodyFin), f.origin, f.axis, Z, 3, 1 / cell);
-    cylinderUV(arm(shell.bandFin), f.origin, f.axis, Z, 12, bandRows);
+// Sleeve radius around the arm line by arm parameter s (0 shoulder .. 1 wrist); smooths over the baked sleeve step.
+const ARM_RADIUS = [[0, 0.055], [0.12, 0.062], [0.25, 0.058], [0.4, 0.045], [0.5, 0.038], [0.65, 0.033], [0.8, 0.028], [1, 0.026]];
+const armRadius = (s) => {
+  if (s <= 0) return ARM_RADIUS[0][1];
+  for (let i = 1; i < ARM_RADIUS.length; i++) {
+    if (s <= ARM_RADIUS[i][0]) return lerp(ARM_RADIUS[i - 1][1], ARM_RADIUS[i][1], (s - ARM_RADIUS[i - 1][0]) / (ARM_RADIUS[i][0] - ARM_RADIUS[i - 1][0]));
   }
+  return ARM_RADIUS.at(-1)[1];
+};
+const _d = new THREE.Vector3();
+function armTube(c, v, f, extra) {
+  const L1 = f.elbow.distanceTo(f.origin), L2 = f.length;
+  let t = _d.copy(v.p).sub(f.origin).dot(f.upper);
+  let s, base, axis;
+  if (t < L1) { base = f.origin; axis = f.upper; s = t / (L1 + L2); } else {
+    base = f.elbow; axis = f.axis; t = _d.copy(v.p).sub(f.elbow).dot(f.axis); s = (L1 + t) / (L1 + L2);
+  }
+  const centre = base.clone().addScaledVector(axis, t);
+  const dir = v.p.clone().sub(centre);
+  dir.addScaledVector(axis, -dir.dot(axis));
+  if (dir.lengthSq() < 1e-8) return;
+  dir.normalize();
+  const w = smooth(0.03, 0.16, s);
+  const target = centre.addScaledVector(dir, armRadius(s) + extra);
+  c.p.copy(v.p).lerp(target, w);
+  c.n.lerp(dir, w).normalize();
 }
 
-const TOP_SPECS = {
-  hoodie: { hem: 0.7, neckTop: 1.07, wrist: 0.88, hemBand: 0.04, neckBand: 0.02, cuffBand: 0.035,
-    off: 0.018, hemOff: 0.0165, neckOff: 0.006, cuffOff: 0.0075, hemRamp: 0.1 },
-  sweater: { hem: 0.7, neckTop: 1.075, wrist: 0.9, hemBand: 0.045, neckBand: 0.035, cuffBand: 0.04,
-    off: 0.022, hemOff: 0.0175, neckOff: 0.012, cuffOff: 0.011, hemRamp: 0.1 },
-  jacket: { hem: 0.7, neckTop: 1.07, wrist: 0.9, hemBand: 0.035, neckBand: 0.01, cuffBand: 0.035,
-    off: 0.014, hemOff: 0.0165, neckOff: 0.01, cuffOff: 0.008, hemRamp: 0.06 },
+const raglan = (v) => Math.abs(v.p.x) - (0.04 + (1.065 - v.p.y) * 0.58);
+const stripesY = (y0, period, count, role, fill = 0.5) => Array.from({ length: count }, (_, i) => ({
+  f: band(y0 + i * period, y0 + i * period + period * fill, (v) => v.p.y), role,
+}));
+
+// Style table. sleeve: 'short' | 'long'; bands: ribbed hem / collar / cuffs (role + pattern).
+const TOPS = {
+  tee: { sleeve: 'short', len: 0.15, hem: 0.69, neck: 'crew', dip: 0.028, off: 0.011, hemOff: 0.0175, neckOff: 0.007, cuffOff: 0.009,
+    hemBand: 0.015, neckBand: 0.016, cuffBand: 0.024, hemRole: R.main, neckRole: R.trim, cuffRole: R.alt, fine: 0.0065,
+    paint: ({ ctx, look }) => [
+      { f: (v) => Math.min(Math.abs(v.p.x) - 0.145, ctx.isArm(v) ? ctx.sd(v) - 0.04 : 1), role: R.alt },
+      ...numberRules(numberFor(look), -0.052, 0.955, 0.07, 1, R.ink),
+    ] },
+  striped: { sleeve: 'short', len: 0.15, hem: 0.69, neck: 'crew', dip: 0.02, off: 0.011, hemOff: 0.0175, neckOff: 0.007, cuffOff: 0.009,
+    hemBand: 0.03, neckBand: 0.02, cuffBand: 0.03, hemRole: R.alt, neckRole: R.light, cuffRole: R.light,
+    paint: () => stripesY(0.745, 0.075, 5, R.trim, 0.5) },
+  jersey: { sleeve: 'short', len: 0.17, hem: 0.69, neck: 'v', dip: 0.09, vw: 0.07, off: 0.013, hemOff: 0.0175, neckOff: 0.007, cuffOff: 0.011,
+    hemBand: 0.02, neckBand: 0.016, cuffBand: 0.03, hemRole: R.trim, neckRole: R.trim, cuffRole: R.trim, fine: 0.0065,
+    paint: ({ look, ctx }) => [
+      { f: (v) => Math.min(Math.abs(v.p.x) - 0.095, 0.145 - Math.abs(v.p.x), v.p.y - 0.72, 1.0 - v.p.y), role: R.alt },
+      { f: (v) => Math.min(Math.abs(v.p.x) - 0.145, ctx.isArm(v) ? ctx.sd(v) - 0.044 : 1), role: R.light },
+      ...numberRules(numberFor(look), 0, 0.885, 0.2, 1, R.trim),
+      ...numberRules(numberFor(look), 0, 0.9, 0.16, -1, R.trim),
+    ] },
+  sweater: { sleeve: 'long', wrist: 0.9, hem: 0.69, neck: 'crew', dip: 0.015, off: 0.015, hemOff: 0.0175, neckOff: 0.011, cuffOff: 0.01,
+    hemBand: 0.04, neckBand: 0.03, cuffBand: 0.04, hemRole: R.alt + RIB, neckRole: R.alt + RIB, cuffRole: R.alt + RIB,
+    paint: () => [
+      { f: band(0.935, 0.95, (v) => v.p.y), role: R.light }, { f: band(0.905, 0.925, (v) => v.p.y), role: R.trim },
+      { f: band(0.955, 1.06, (v) => v.p.y), role: R.shade },
+    ] },
+  hoodie: { sleeve: 'long', wrist: 0.9, hem: 0.69, neck: 'hood', dip: 0, off: 0.019, hemOff: 0.0175, neckOff: 0.012, cuffOff: 0.01,
+    hemBand: 0.04, neckBand: 0.02, cuffBand: 0.04, hemRole: R.alt + RIB, neckRole: R.alt, cuffRole: R.alt + RIB,
+    pocket: true, hood: true, cords: true,
+    paint: ({ ctx }) => [
+      { f: (v) => (ctx.isTorso(v) ? Math.min(0.82 - v.p.y, v.p.y - 0.7, v.p.z + 0.04) : -1), role: R.shade },
+    ] },
+  jacket: { sleeve: 'long', wrist: 0.9, hem: 0.69, neck: 'collar', dip: 0, off: 0.02, hemOff: 0.0175, neckOff: 0.012, cuffOff: 0.01,
+    hemBand: 0.045, neckBand: 0.02, cuffBand: 0.045, hemRole: R.alt + RIB, neckRole: R.alt + RIB, cuffRole: R.alt + RIB,
+    zip: true, collar: true,
+    paint: ({ ctx }) => [
+      { f: (v) => (ctx.isTorso(v) ? band(0.745, 0.757, (u) => u.p.y)(v) : ctx.sd(v) - 0.045 - 0.0 > 0 && ctx.sd(v) < 0.045 + 0.012 ? 1 : -1), role: R.trim },
+      { f: (v) => (ctx.isTorso(v) ? band(0.757, 0.764, (u) => u.p.y)(v) : -1), role: R.light },
+      { f: (v) => (ctx.isArm(v) ? Math.min(0.13 - ctx.sd(v) * 0 - Math.abs(v.p.z + 0.045), ctx.up(v) - 0.07, 0.17 - ctx.up(v)) : -1), role: R.light },
+    ] },
+  varsity: { sleeve: 'long', wrist: 0.9, hem: 0.69, neck: 'collar', dip: 0, off: 0.019, hemOff: 0.0175, neckOff: 0.012, cuffOff: 0.01,
+    hemBand: 0.04, neckBand: 0.022, cuffBand: 0.042, hemRole: R.trim + RIB, neckRole: R.trim + RIB, cuffRole: R.trim + RIB,
+    zip: 'snaps', collar: true, fine: 0.0065,
+    paint: ({ ctx, look }) => [
+      { f: (v) => (ctx.isTorso(v) ? band(0.742, 0.754, (u) => u.p.y)(v) : -1), role: R.light },
+      { f: (v) => (ctx.isArm(v) && ctx.sd(v) > 0.042 && ctx.sd(v) < 0.056 ? 1 : -1), role: R.light },
+      { f: rect(-0.065, 0.945, 0.07, 0.08, 1), role: R.trim },
+      { f: (v) => Math.abs(v.p.x) - 0.145, role: R.alt },
+      ...numberRules(numberFor(look).slice(-1), -0.065, 0.945, 0.05, 1, R.ink),
+    ] },
+  crop: { sleeve: 'short', len: 0.14, hem: 0.86, neck: 'crew', dip: 0.02, off: 0.008, hemOff: 0.007, neckOff: 0.006, cuffOff: 0.007,
+    hemBand: 0.022, neckBand: 0.016, cuffBand: 0.022, hemRole: R.trim + RIB, neckRole: R.trim, cuffRole: R.trim, belly: true,
+    paint: ({ ctx }) => [
+      { f: (v) => (ctx.isTorso(v) ? band(0.9, 0.915, (u) => u.p.y)(v) : -1), role: R.light },
+      { f: (v) => Math.min(Math.abs(v.p.x) - 0.145, ctx.isArm(v) ? ctx.sd(v) - 0.032 : 1), role: R.alt },
+    ] },
 };
 
-function buildTopPieces(info, style) {
-  const pieces = [];
-  const push = (tris, def) => pieces.push({ tris, ...def });
-  if (style === 'tank') {
-    const frames = { Left: armFrame(info, 'Left'), Right: armFrame(info, 'Right') };
-    // skin cover over the baked sleeves and upper chest
-    const sleeve = (v) => (v.tag === 'torso' ? 1 : 0.2 - v.p.clone().sub(frames[v.tag].origin).dot(frames[v.tag].upper));
-    const covered = regionTris(info, upperTag).filter((t) => t.every((v) => v.tag !== 'torso' || v.p.y > 0.85));
-    const neckDist = (v) => Math.hypot(v.p.x, v.p.z + 0.05) - 0.053;
-    const skin = clipAll(covered, [(v) => (v.tag === 'torso' ? v.p.y - 0.88 : 1), neckDist, sleeve]);
-    const skinFin = finish(skin.tris, (v) => (v.tag === 'torso' ? 0.006 : 0.006 * smooth(0.0, 0.1, sleeve(v)) + 0.0015));
-    push([...skinFin, ...rim(skinFin, skin.cuts, 0.006)], { mat: 'skin' });
-    const neckline = (v) => {
-      const x = Math.abs(v.p.x);
-      return v.p.z > -0.03 ? 0.955 + 0.14 * Math.min(1, x / 0.07) ** 2 : 1.01 + 0.08 * smooth(0.02, 0.06, x);
-    };
-    const torso = regionTris(info, (v) => (upperTag(v) ? 'torso' : null));
-    const body = clipAll(subdivide(torso.filter((t) => t.every((v) => v.p.y > 0.66)), 0.012), [
-      (v) => 0.45 - v.aw, (v) => v.p.y - 0.72, neckDist,
-      (v) => Math.min(neckline(v) - v.p.y, Math.max(0.97 - v.p.y, 0.09 - Math.abs(v.p.x))),
-    ]);
-    const fin = finish(body.tris, (v) => lerp(0.008, 0.012, smooth(0.72, 0.85, v.p.y)));
-    push([...fin, ...rim(fin, body.cuts, 0.012)], { mat: 'main' });
-    return { pieces };
-  }
-  const spec = TOP_SPECS[style];
-  const shell = upperShell(info, spec);
-  const knit = style === 'sweater';
-  const ribbed = style !== 'jacket';
-  mapUV(shell, 6, ribbed ? 40 : 1, 0.12, 8);
-  push(shell.bodyFin, { mat: 'main', tex: knit ? 'knit' : null, shade: style === 'jacket' ? 0.88 : 1 });
-  push([...shell.bandFin, ...shell.bandRim], { mat: ribbed ? 'main' : 'trim', tex: ribbed ? 'rib' : null, shade: 0.94 });
-  const torso = [...shell.bodyFin, ...shell.bandFin].filter((t) => t[0].tag === 'torso');
+const GRAPHIC = new Set(['tee', 'jersey', 'varsity']);
 
-  if (style === 'hoodie') {
-    const pocket = clipAll(
-      regionTris(info, (v) => (upperTag(v) === 'torso' && v.p.y > 0.66 ? 'torso' : null)).filter((t) => t.every((v) => v.p.z > -0.02)),
-      [(v) => v.p.y - 0.76, (v) => 0.885 - v.p.y, (v) => (0.075 + (0.885 - v.p.y) * 0.45) - Math.abs(v.p.x)],
-    );
-    const fin = finish(pocket.tris, () => spec.off + 0.007);
-    push([...fin, ...rim(fin, pocket.cuts, 0.01)], { mat: 'main' });
-    for (const x of [-0.032, 0.032]) {
-      const pts = [1.045, 1.01, 0.975, 0.945].map((y, i) => {
-        const h = surfacePoint(torso, 'z', x, y);
-        if (h) h.p.x = x * (1 - i * 0.04);
+function topPieces(info, style, look) {
+  const S = TOPS[style];
+  const frames = { Left: armFrame(info, 'Left'), Right: armFrame(info, 'Right') };
+  const isTorso = (v) => v.tag === 'torso';
+  const isArm = (v) => v.tag === 'Left' || v.tag === 'Right';
+  const wristDist = (v) => {
+    const f = frames[v.tag];
+    return f.elbow.clone().addScaledVector(f.axis, f.length * S.wrist).sub(v.p).dot(f.axis);
+  };
+  const up = (v) => { const f = frames[v.tag]; return v.p.clone().sub(f.origin).dot(f.upper); };
+  const sd = (v) => (!isArm(v) ? 1 : S.sleeve === 'short' ? S.len - up(v) : wristDist(v));
+  const neckCut = (v) => {
+    const front = smooth(-0.02, 0.05, v.p.z);
+    if (S.neck === 'v') return 1.07 - S.dip * front * Math.max(0, 1 - Math.abs(v.p.x) / S.vw);
+    return 1.07 - S.dip * front;
+  };
+  const neckRadial = (v) => Math.hypot(v.p.x, v.p.z + 0.05);
+  const ctx = { isTorso, isArm, sd, up, frames };
+  let src = regionTris(info, upperTag);
+  src = subdivide(src, S.fine ?? 0.013);
+  const fns = [
+    (v) => (isTorso(v) ? v.p.y - S.hem : 1),
+    (v) => (isTorso(v) ? neckCut(v) - v.p.y : 1),
+    (v) => (isArm(v) ? sd(v) : 1),
+  ];
+  const { tris, cuts } = clipAll(src, fns);
+  const split = clip(tris, (v) => (isTorso(v)
+    ? Math.min(v.p.y - (S.hem + S.hemBand), Math.max(neckCut(v) - S.neckBand - v.p.y, neckRadial(v) - 0.082))
+    : sd(v) - S.cuffBand));
+  const bodyOff = (v) => {
+    if (isArm(v)) return lerp(S.cuffOff, S.off * 0.78, smooth(S.cuffBand, S.cuffBand + 0.06, sd(v)));
+    const o = lerp(S.hemOff, S.off, smooth(S.hem + S.hemBand, S.hem + S.hemBand + 0.09, v.p.y));
+    return lerp(S.neckOff, o, smooth(neckCut(v) - S.neckBand, neckCut(v) - S.neckBand - 0.05, v.p.y));
+  };
+  const bandOff = (v) => 0.0015 + (isArm(v) ? S.cuffOff : v.p.y < (S.hem + 1.07) / 2 ? S.hemOff : S.neckOff);
+  const fit = (off) => (c, v) => { if (isArm(v)) armTube(c, v, frames[v.tag], off(v)); };
+  let body = finish(split.keep, (v) => (isArm(v) ? 0 : bodyOff(v)), fit(bodyOff));
+  const bands = finish(split.drop, (v) => (isArm(v) ? 0 : bandOff(v)), fit(bandOff));
+  setRole(body, R.main);
+  for (const t of bands) {
+    t.role = isArm(t[0]) ? S.cuffRole : t[0].p.y < (S.hem + 1.07) / 2 ? S.hemRole : S.neckRole;
+  }
+  body = paint(body, S.paint({ ctx, look }));
+  cylinderUV(bands.filter((t) => isTorso(t[0])), new THREE.Vector3(0, 0, -0.03), Y, Z, 44);
+  for (const side of ['Left', 'Right']) {
+    cylinderUV(bands.filter((t) => t[0].tag === side), frames[side].origin, frames[side].axis, Z, 14);
+  }
+  const pieces = [...body, ...bands];
+  pieces.push(...rim(bands, cuts, 0.012, S.hemRole));
+
+  const torso = [...body, ...bands].filter((t) => isTorso(t[0]));
+  if (S.belly) {
+    const skin = clipAll(regionTris(info, upperTag).filter((t) => t.every((v) => isTorso(v) && v.p.y > 0.66)),
+      [(v) => 0.88 - v.p.y, (v) => v.p.y - 0.68]);
+    const fin = finish(skin.tris, (v) => lerp(0.006, 0.008, smooth(0.7, 0.86, v.p.y)));
+    pieces.push(...setRole(fin, R.skin), ...rim(fin, skin.cuts, 0.006, R.skin));
+  }
+  if (S.pocket) {
+    const pocket = subdivide(regionTris(info, (v) => (upperTag(v) === 'torso' && v.p.y > 0.66 ? 'torso' : null)).filter((t) => t.every((v) => v.p.z > -0.02)), 0.02);
+    const half = (v) => 0.075 + (0.885 - v.p.y) * 0.45;
+    pieces.push(...patch(finish(pocket, () => S.off), (v) => Math.min(v.p.y - 0.755, 0.865 - v.p.y, half(v) - Math.abs(v.p.x)), 0.006, R.alt, 0.01));
+  }
+  if (S.cords) {
+    for (const x of [-0.03, 0.03]) {
+      const pts = [1.04, 1.0, 0.965, 0.925, 0.9].map((y, i) => {
+        const h = surfacePoint(torso, 'z', x * (1 + i * 0.12), y);
         return h;
       }).filter(Boolean);
-      push(ribbon(info, pts, X, 0.012, 0.004), { mat: 'trim' });
+      if (pts.length > 1) {
+        pieces.push(...ribbon(info, pts, X, 0.011, 0.004, R.light));
+        const end = pts.slice(-2);
+        pieces.push(...ribbon(info, end, X, 0.013, 0.005, R.trim));
+      }
     }
   }
-  if (style === 'jacket') {
+  if (S.zip) {
     const pts = [];
-    for (let y = spec.hem + 0.005; y <= 1.04; y += 0.02) {
+    for (let y = S.hem + 0.005; y <= 1.04; y += 0.02) {
       const h = surfacePoint(torso, 'z', 0, y);
       if (h) pts.push(h);
     }
-    push(ribbon(info, pts, X, 0.013, 0.003), { mat: 'zip' });
+    pieces.push(...ribbon(info, pts, X, S.zip === 'snaps' ? 0.016 : 0.012, 0.003, S.zip === 'snaps' ? R.alt : R.metal));
+    if (S.zip === 'snaps') {
+      for (let y = 0.78; y <= 1.02; y += 0.05) {
+        const h = surfacePoint(torso, 'z', 0, y);
+        if (h) pieces.push(...ribbon(info, [{ p: h.p.clone().add(new THREE.Vector3(0, -0.005, 0)), n: h.n }, { p: h.p.clone().add(new THREE.Vector3(0, 0.005, 0)), n: h.n }], X, 0.011, 0.005, R.metal));
+      }
+    }
   }
+  return { pieces };
+}
+
+function tankPieces(info) {
+  const frames = { Left: armFrame(info, 'Left'), Right: armFrame(info, 'Right') };
+  const pieces = [];
+  const sleeve = (v) => (v.tag === 'torso' ? 1 : 0.2 - v.p.clone().sub(frames[v.tag].origin).dot(frames[v.tag].upper));
+  const covered = regionTris(info, upperTag).filter((t) => t.every((v) => v.tag !== 'torso' || v.p.y > 0.85));
+  const neckDist = (v) => Math.hypot(v.p.x, v.p.z + 0.05) - 0.053;
+  const skin = clipAll(covered, [(v) => (v.tag === 'torso' ? v.p.y - 0.88 : 1), neckDist, sleeve]);
+  const skinFin = finish(skin.tris, (v) => (v.tag === 'torso' ? 0.006 : 0.006 * smooth(0.0, 0.1, sleeve(v)) + 0.0015));
+  setRole(skinFin, R.skin);
+  pieces.push(...skinFin, ...rim(skinFin, skin.cuts, 0.006, R.skin));
+  const neckline = (v) => {
+    const x = Math.abs(v.p.x);
+    return v.p.z > -0.03 ? 0.955 + 0.14 * Math.min(1, x / 0.07) ** 2 : 1.01 + 0.08 * smooth(0.02, 0.06, x);
+  };
+  const torso = regionTris(info, (v) => (upperTag(v) ? 'torso' : null));
+  const bodyFns = [
+    (v) => 0.45 - v.aw, (v) => v.p.y - 0.72, neckDist,
+    (v) => Math.min(neckline(v) - v.p.y, Math.max(0.97 - v.p.y, 0.09 - Math.abs(v.p.x))),
+  ];
+  const body = clipAll(subdivide(torso.filter((t) => t.every((v) => v.p.y > 0.66)), 0.012), bodyFns);
+  const fin = finish(body.tris, (v) => lerp(0.008, 0.013, smooth(0.72, 0.85, v.p.y)));
+  setRole(fin, R.main);
+  const painted = paint(fin, [
+    { f: (v) => 0.4 - v.aw < 0 ? -1 : (v.aw - 0.3), role: R.trim },
+    { f: band(0.72, 0.745, (v) => v.p.y), role: R.trim },
+    { f: (v) => 0.016 - Math.max(0, neckline(v) - v.p.y) * 0 - (neckline(v) - v.p.y), role: R.trim },
+    { f: band(0.8, 0.8 + 0.012, (v) => v.p.y), role: R.light },
+  ]);
+  pieces.push(...painted, ...rim(painted, body.cuts, 0.012, R.trim));
   return { pieces };
 }
 
 // ---------------------------------------------------------------- bottoms
 const lowerTag = (v) => (v.bone === 'Hips' || v.bone === 'Spine02' || /^(Left|Right)(UpLeg|Leg|Foot|ToeBase)$/.test(v.bone) ? 'leg' : null);
 
-// Radius of the trouser tube (around the leg axis) by height: [y, radius] pairs.
-const BOTTOM_SPECS = {
-  pants: { top: 0.745, hem: 0.12, waist: 0.025, cuff: 0, off: 0.0125, hemOff: 0.01,
-    radius: [[0.12, 0.074], [0.2, 0.08], [0.3, 0.088], [0.4, 0.092], [0.5, 0.1], [0.6, 0.108]] },
-  joggers: { top: 0.745, hem: 0.2, waist: 0.03, cuff: 0.04, off: 0.022, hemOff: 0.008,
-    radius: [[0.2, 0.07], [0.26, 0.078], [0.3, 0.1], [0.4, 0.106], [0.5, 0.114], [0.6, 0.12]] },
+// Trouser tube radius (around the leg axis) by height: [y, radius] pairs.
+const BOTTOMS = {
+  pants: { top: 0.745, hem: 0.1, waist: 0.026, cuff: 0, off: 0.008, hemOff: 0.007, belt: true,
+    radius: [[0.1, 0.056], [0.2, 0.061], [0.3, 0.068], [0.4, 0.075], [0.5, 0.086], [0.6, 0.1]] },
+  cargo: { top: 0.745, hem: 0.12, waist: 0.026, cuff: 0.035, off: 0.014, hemOff: 0.009, belt: true, pockets: true,
+    radius: [[0.12, 0.062], [0.2, 0.068], [0.3, 0.082], [0.4, 0.09], [0.5, 0.1], [0.6, 0.108]] },
+  joggers: { top: 0.745, hem: 0.16, waist: 0.034, cuff: 0.04, off: 0.014, hemOff: 0.008, cords: true, stripe: true,
+    radius: [[0.16, 0.054], [0.24, 0.07], [0.3, 0.082], [0.4, 0.092], [0.5, 0.1], [0.6, 0.108]] },
+  shorts: { top: 0.745, hem: 0.42, waist: 0.034, cuff: 0, off: 0.012, hemOff: 0.012, cords: true, stripe: true, hemStripe: true,
+    radius: [[0.42, 0.088], [0.5, 0.094], [0.6, 0.104]] },
+  leggings: { top: 0.745, hem: 0.1, waist: 0.05, cuff: 0, off: 0.007, hemOff: 0.006, stripe: true, panels: true,
+    radius: [[0.1, 0.048], [0.2, 0.054], [0.3, 0.064], [0.4, 0.072], [0.5, 0.088], [0.6, 0.104]] },
 };
 
-function buildTrousers(info, style) {
-  const pieces = [];
-  const push = (tris, def) => pieces.push({ tris, ...def });
-  const spec = BOTTOM_SPECS[style];
-  const { hip, knee, ankle } = {
-    hip: info.bones.LeftUpLeg, knee: info.bones.LeftLeg, ankle: info.bones.LeftFoot,
-  };
+function trouserPieces(info, style) {
+  const S = BOTTOMS[style];
+  const hip = info.bones.LeftUpLeg, knee = info.bones.LeftLeg, ankle = info.bones.LeftFoot;
   const axisAt = (y) => {
     const [a, b] = y > knee.y ? [hip, knee] : [knee, ankle];
     const t = (a.y - y) / (a.y - b.y);
     return [lerp(a.x, b.x, t), lerp(a.z, b.z, t)];
   };
   const radiusAt = (y) => {
-    const r = spec.radius;
+    const r = S.radius;
     if (y <= r[0][0]) return r[0][1];
     for (let i = 1; i < r.length; i++) if (y <= r[i][0]) return lerp(r[i - 1][1], r[i][1], smooth(r[i - 1][0], r[i][0], y));
     return r[r.length - 1][1];
@@ -475,50 +660,82 @@ function buildTrousers(info, style) {
     const side = v.p.x >= 0 ? 1 : -1;
     const [ax, az] = axisAt(Math.min(v.p.y, hip.y));
     const dx = Math.abs(v.p.x) - ax, dz = v.p.z - az, len = Math.hypot(dx, dz) || 1;
-    const R = radiusAt(v.p.y) + extra;
-    const target = new THREE.Vector3(side * (ax + dx / len * R), v.p.y, az + dz / len * R);
+    const Rr = radiusAt(v.p.y) + extra;
+    const target = new THREE.Vector3(side * (ax + dx / len * Rr), v.p.y, az + dz / len * Rr);
     c.p.lerp(target, w);
     c.n.lerp(new THREE.Vector3(side * dx / len, 0, dz / len), w).normalize();
   };
-  const { tris, cuts } = clipAll(subdivide(regionTris(info, lowerTag), 0.04), [(v) => spec.top - v.p.y, (v) => (v.p.y < 0.66 ? v.p.y - spec.hem : 1)]);
-  const waist = clip(tris, (v) => spec.top - spec.waist - v.p.y);
-  const cuff = clip(waist.keep, (v) => (v.p.y < 0.66 && spec.cuff ? v.p.y - (spec.hem + spec.cuff) : 1));
-  const hipOff = (v) => lerp(0.012, spec.off, smooth(0.6, 0.7, v.p.y));
-  const bodyFin = finish(cuff.keep, hipOff, (c, v) => tube(c, v));
-  const waistFin = finish(waist.drop, () => spec.off + 0.003);
+  const { tris, cuts } = clipAll(subdivide(regionTris(info, lowerTag), 0.03), [(v) => S.top - v.p.y, (v) => (v.p.y < 0.66 ? v.p.y - S.hem : 1)]);
+  const waist = clip(tris, (v) => S.top - S.waist - v.p.y);
+  const cuff = clip(waist.keep, (v) => (v.p.y < 0.66 && S.cuff ? v.p.y - (S.hem + S.cuff) : 1));
+  const hipOff = () => 0.011;
+  let body = finish(cuff.keep, hipOff, (c, v) => tube(c, v));
+  const waistFin = finish(waist.drop, () => 0.0125);
   const cuffFin = finish(cuff.drop, () => 0, (c, v) => tube(c, v, 0.004));
-  push([...bodyFin, ...rim(bodyFin, cuts, 0.01)], { mat: 'main' });
-  push([...waistFin, ...rim(waistFin, cuts, 0.01)], { mat: 'dark' });
-  if (cuffFin.length) {
-    for (const t of cuffFin) for (const v of t) v.uv = [Math.atan2(v.p.x - (v.p.x > 0 ? 0.13 : -0.13), v.p.z) / (Math.PI * 2) * 12, v.p.y * 20];
-    push([...cuffFin, ...rim(cuffFin, cuts, 0.01)], { mat: 'main', tex: 'rib', shade: 0.9 });
+  setRole(body, R.main);
+  setRole(waistFin, S.belt ? R.dark : R.alt + RIB);
+  setRole(cuffFin, R.alt + RIB);
+  for (const t of waistFin) for (const v of t) v.uv = [Math.atan2(v.p.x, v.p.z + 0.02) / (Math.PI * 2) * 40, 0];
+  for (const t of cuffFin) for (const v of t) v.uv = [Math.atan2(v.p.x - (v.p.x > 0 ? 0.13 : -0.13), v.p.z) / (Math.PI * 2) * 14, 0];
+
+  const stripe = (w, off) => (v) => {
+    if (v.p.y > S.top - S.waist - 0.004) return -1;
+    const [ax, az] = axisAt(Math.min(v.p.y, hip.y));
+    return Math.min(w / 2 - Math.abs(v.p.z - az - off), Math.abs(v.p.x) - ax - 0.015);
+  };
+  const rules = [];
+  if (S.stripe) {
+    rules.push({ f: stripe(0.016, 0.0), role: R.trim }, { f: stripe(0.008, -0.019), role: R.light });
   }
-  if (style === 'joggers') {
+  if (S.hemStripe) rules.push({ f: band(S.hem, S.hem + 0.012, (v) => v.p.y), role: R.trim });
+  if (S.panels) {
+    // knee-to-ankle calf panels in the second tone
+    rules.push({ f: (v) => (v.p.z < axisAt(v.p.y)[1] - 0.01 ? band(0.12, 0.38, (u) => u.p.y)(v) : -1), role: R.alt });
+  }
+  body = paint(body, rules);
+  const pieces = [...body, ...waistFin, ...cuffFin];
+  pieces.push(...rim(body, cuts, 0.01, R.main), ...rim(waistFin, cuts, 0.01, S.belt ? R.dark : R.alt), ...rim(cuffFin, cuts, 0.01, R.alt));
+
+  if (S.pockets) {
+    const base = [...body, ...waistFin];
     for (const side of [1, -1]) {
-      const pts = [];
-      for (let y = spec.top - 0.03; y >= spec.hem + 0.05; y -= 0.02) {
-        const h = surfacePoint([...bodyFin, ...waistFin], 'x', y, lerp(-0.02, -0.025, smooth(0.15, 0.7, y)), side);
-        if (h) pts.push(h);
-      }
-      push(ribbon(info, pts, Z, 0.022, 0.003), { mat: 'trim' });
+      const f = (v) => {
+        const [ax, az] = axisAt(Math.min(v.p.y, hip.y));
+        const outward = (v.p.x * side - ax);
+        return Math.min(v.p.y - 0.47, 0.6 - v.p.y, 0.048, outward + 0.02, v.p.z - az + 0.045, 0.06 - (v.p.z - az));
+      };
+      pieces.push(...patch(finish(base.filter((t) => t[0].p.x * side > 0), () => 0.003), f, 0.012, R.alt, 0.008));
+    }
+  }
+  if (S.belt) {
+    const f = rect(0, S.top - S.waist / 2, 0.032, 0.02, 1);
+    const painted = paint(waistFin, [{ f, role: R.metal }]);
+    pieces.splice(pieces.indexOf(waistFin[0]), waistFin.length);
+    pieces.push(...painted);
+  }
+  if (S.cords) {
+    const base = [...body, ...waistFin];
+    for (const x of [-0.016, 0.016]) {
+      const pts = [S.top - 0.012, S.top - 0.04, S.top - 0.075].map((y, i) => surfacePoint(base, 'z', x * (1 + i * 0.7), y)).filter(Boolean);
+      if (pts.length > 1) pieces.push(...ribbon(info, pts, X, 0.009, 0.004, R.light));
     }
   }
   return { pieces };
 }
 
-function buildSkirt(info) {
+function skirtPieces(info) {
   const pieces = [];
-  const [H, L, R] = ['Hips', 'LeftUpLeg', 'RightUpLeg'].map((n) => info.names.indexOf(n));
-  const yTop = 0.78, yHem = 0.44, rings = 14, seg = 64;
+  const [H, L, Rr] = ['Hips', 'LeftUpLeg', 'RightUpLeg'].map((n) => info.names.indexOf(n));
+  const yTop = 0.775, yHem = 0.5, rings = 10, seg = 56;
   const vert = (t, a) => {
-    const flare = Math.pow(t, 0.85), pleat = 1 + Math.sin(a * 14) * t * 0.05;
-    const x = Math.sin(a) * lerp(0.132, 0.285, flare) * pleat, z = -0.02 + Math.cos(a) * lerp(0.115, 0.235, flare) * pleat;
-    const lw = Math.pow(smooth(0.1, 1, t), 1.1) * 0.8;
+    const flare = Math.pow(t, 0.9), pleat = 1 + Math.sin(a * 14) * t * 0.035;
+    const x = Math.sin(a) * lerp(0.132, 0.24, flare) * pleat, z = -0.02 + Math.cos(a) * lerp(0.115, 0.2, flare) * pleat;
+    const lw = Math.pow(smooth(0.1, 1, t), 1.1) * 0.75;
     const side = Math.max(-1, Math.min(1, x / (0.06 + 0.1 * (1 - t))));
     const wl = lw * (1 + side) / 2, wr = lw * (1 - side) / 2;
     return {
       p: new THREE.Vector3(x, lerp(yTop, yHem, t), z), n: new THREE.Vector3(Math.sin(a) * 0.9, 0.45, Math.cos(a) * 0.9).normalize(),
-      uv: [a, t], si: [H, L, R, 0], sw: [1 - wl - wr, wl, wr, 0],
+      uv: [0, 0], si: [H, L, Rr, 0], sw: [1 - wl - wr, wl, wr, 0],
     };
   };
   const tris = [];
@@ -526,21 +743,44 @@ function buildSkirt(info) {
     for (let s = 0; s < seg; s++) {
       const a0 = (s / seg) * Math.PI * 2, a1 = ((s + 1) / seg) * Math.PI * 2;
       const a = vert(r / rings, a0), b = vert(r / rings, a1), c = vert((r + 1) / rings, a0), d = vert((r + 1) / rings, a1);
-      tris.push([a, c, b], [b, c, d]);
+      const role = r === rings - 1 ? R.trim : Math.floor(s / 2) % 2 ? R.shade : R.main;
+      const t1 = [a, c, b], t2 = [b, c, d];
+      t1.role = t2.role = role;
+      tris.push(t1, t2);
     }
   }
-  pieces.push({ tris, mat: 'main', double: true });
-  const band = [];
-  const mk = (a, y) => ({
-    p: new THREE.Vector3(Math.sin(a) * 0.135, y, -0.02 + Math.cos(a) * 0.118), n: new THREE.Vector3(Math.sin(a), 0, Math.cos(a)),
-    uv: [0, 0], si: [H, 0, 0, 0], sw: [1, 0, 0, 0],
+  const mk = (a, y, rad) => ({
+    p: new THREE.Vector3(Math.sin(a) * rad, y, -0.02 + Math.cos(a) * rad * 0.88), n: new THREE.Vector3(Math.sin(a), 0, Math.cos(a)),
+    uv: [a / (Math.PI * 2) * 40, 0], si: [H, 0, 0, 0], sw: [1, 0, 0, 0],
   });
+  const bandTris = [];
   for (let s = 0; s < seg; s++) {
     const a0 = (s / seg) * Math.PI * 2, a1 = ((s + 1) / seg) * Math.PI * 2;
-    const a = mk(a0, yTop + 0.012), b = mk(a1, yTop + 0.012), c = mk(a0, yTop - 0.04), d = mk(a1, yTop - 0.04);
-    band.push([a, c, b], [b, c, d]);
+    const a = mk(a0, yTop + 0.012, 0.138), b = mk(a1, yTop + 0.012, 0.138), c = mk(a0, yTop - 0.034, 0.141), d = mk(a1, yTop - 0.034, 0.141);
+    const t1 = [a, c, b], t2 = [b, c, d];
+    t1.role = t2.role = R.alt + RIB;
+    bandTris.push(t1, t2);
   }
-  pieces.push({ tris: band, mat: 'dark', double: true });
+  return { pieces: [], double: [...tris, ...bandTris] };
+}
+
+// ---------------------------------------------------------------- shoes (high-top sneakers)
+const shoeTag = (v) => (/^(Left|Right)(Foot|ToeBase)$/.test(v.bone) || (/^(Left|Right)Leg$/.test(v.bone) && v.p.y < 0.19) ? 'foot' : null);
+
+function shoePieces(info) {
+  const collar = 0.17;
+  const src = subdivide(regionTris(info, shoeTag), 0.02);
+  const { tris, cuts } = clipAll(src, [(v) => collar - v.p.y]);
+  const sole = 0.026;
+  let fin = finish(tris, (v) => lerp(0.016, 0.01, smooth(0.0, 0.06, v.p.y)) + (v.p.y < sole ? 0.004 : 0));
+  setRole(fin, R.main);
+  fin = paint(fin, [
+    { f: (v) => sole - v.p.y, role: R.light },
+    { f: (v) => band(collar - 0.03, collar, (u) => u.p.y)(v), role: R.alt + RIB },
+    { f: (v) => (v.p.y > 0.05 ? Math.min(v.p.z - 0.075, 0.2 - v.p.y) : -1), role: R.light },
+    { f: (v) => Math.min(-0.03 - v.p.z, v.p.y - 0.06, 0.13 - v.p.y), role: R.trim },
+  ]);
+  const pieces = [...fin, ...rim(fin, cuts, 0.01, R.alt)];
   return { pieces };
 }
 
@@ -554,51 +794,71 @@ function rigid(avatar, mesh, bone, geometry, material, pos) {
   return m;
 }
 
-function hoodExtras(avatar, mesh) {
+function hoodExtras(avatar, mesh, pal) {
   const s = avatar.model.scale.x;
-  const mat = new THREE.MeshStandardMaterial({ color: avatar.look.shirt, roughness: 0.9 });
-  registerTint(avatar, 'shirt', mat.color);
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+  mat.color = pal[R.main];
+  const lining = new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide });
+  lining.color = pal[R.alt];
   // bunched hood: a collar roll around the neck base plus a slumped pouch behind
-  const roll = new THREE.TorusGeometry(0.068 * s, 0.026 * s, 10, 28, Math.PI * 1.55);
+  const roll = new THREE.TorusGeometry(0.066 * s, 0.024 * s, 10, 28, Math.PI * 1.5);
   roll.rotateX(Math.PI / 2);
-  roll.rotateY(Math.PI * 1.225);
-  rigid(avatar, mesh, 'Spine', roll, mat, new THREE.Vector3(0, 1.045, -0.052));
-  const back = new THREE.SphereGeometry(0.075 * s, 16, 12);
-  back.scale(1.25, 0.8, 0.7);
-  rigid(avatar, mesh, 'Spine', back, mat, new THREE.Vector3(0, 1.0, -0.115));
+  roll.rotateY(Math.PI * 1.25);
+  rigid(avatar, mesh, 'Spine', roll, mat, new THREE.Vector3(0, 1.05, -0.05));
+  const back = new THREE.SphereGeometry(0.078 * s, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
+  back.scale(1.3, 0.85, 0.75);
+  back.rotateX(Math.PI * 0.62);
+  rigid(avatar, mesh, 'Spine', back, lining, new THREE.Vector3(0, 1.01, -0.118));
+  const pouch = new THREE.SphereGeometry(0.082 * s, 18, 12);
+  pouch.scale(1.28, 0.8, 0.62);
+  rigid(avatar, mesh, 'Spine', pouch, mat, new THREE.Vector3(0, 0.995, -0.125));
 }
 
-function collarExtras(avatar, mesh) {
+function collarExtras(avatar, mesh, pal) {
   const s = avatar.model.scale.x;
-  const mat = new THREE.MeshStandardMaterial({ color: avatar.look.accent, roughness: 0.85, side: THREE.DoubleSide });
-  registerTint(avatar, 'trim', mat.color);
-  const g = new THREE.CylinderGeometry(0.078 * s, 0.09 * s, 0.06 * s, 24, 1, true, Math.PI * 0.12, Math.PI * 1.76);
-  rigid(avatar, mesh, 'Spine', g, mat, new THREE.Vector3(0, 1.075, -0.05));
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide });
+  mat.color = pal[R.alt];
+  const stripe = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide });
+  stripe.color = pal[R.trim];
+  const g = new THREE.CylinderGeometry(0.076 * s, 0.09 * s, 0.056 * s, 24, 1, true, Math.PI * 0.12, Math.PI * 1.76);
+  rigid(avatar, mesh, 'Spine', g, mat, new THREE.Vector3(0, 1.078, -0.05));
+  const g2 = new THREE.CylinderGeometry(0.0765 * s, 0.0765 * s, 0.01 * s, 24, 1, true, Math.PI * 0.12, Math.PI * 1.76);
+  rigid(avatar, mesh, 'Spine', g2, stripe, new THREE.Vector3(0, 1.1, -0.05));
 }
 
 // ---------------------------------------------------------------- entry points
-function dress(avatar, group, style, builder, extras) {
+function dress(avatar, group, key, builder, extras, palGroup = group) {
   const mesh = findSkinnedMesh(avatar);
   if (!mesh || !mesh.skeleton || !mesh.parent) return;
   const info = prepare(mesh);
-  const key = `${group}:${style}`;
   if (!info.built.has(key)) {
-    const { pieces } = builder(info, style);
-    info.built.set(key, pieces.map((p) => ({ ...p, geo: toGeometry(p.tris), tris: null })));
+    const { pieces, double } = builder(info);
+    const out = [];
+    if (pieces?.length) out.push({ geo: toGeometry(pieces), double: false });
+    if (double?.length) out.push({ geo: toGeometry(double), double: true });
+    info.built.set(key, out);
   }
+  const pal = makePalette(avatar, palGroup);
   avatar.clothes ??= {};
-  avatar.clothes[group] = info.built.get(key).map((piece) => skinnedMesh(mesh, piece.geo, makeMaterial(piece, avatar, group)));
-  extras?.(avatar, mesh);
+  avatar.clothes[group] = info.built.get(key).map((piece) => skinnedMesh(mesh, piece.geo, makeMaterial(avatar, group, pal, piece.double)));
+  extras?.(avatar, mesh, pal);
 }
 
 export function buildTop(avatar) {
   const style = avatar.look?.top;
-  if (!['hoodie', 'jacket', 'sweater', 'tank'].includes(style)) return;
-  dress(avatar, 'top', style, buildTopPieces, { hoodie: hoodExtras, jacket: collarExtras }[style]);
+  if (style === 'tank') return dress(avatar, 'top', 'top:tank', (info) => tankPieces(info));
+  if (!TOPS[style]) return;
+  const look = avatar.look;
+  const key = `top:${style}${GRAPHIC.has(style) ? `:${numberFor(look)}` : ''}`;
+  dress(avatar, 'top', key, (info) => topPieces(info, style, look), (a, m, pal) => {
+    if (TOPS[style].hood) hoodExtras(a, m, pal);
+    if (TOPS[style].collar) collarExtras(a, m, pal);
+  });
 }
 
 export function buildBottom(avatar) {
   const style = avatar.look?.bottom;
-  if (!['pants', 'joggers', 'skirt'].includes(style)) return;
-  dress(avatar, 'bottom', style, style === 'skirt' ? buildSkirt : buildTrousers);
+  if (style === 'skirt') dress(avatar, 'bottom', 'bottom:skirt', skirtPieces, null, 'bottom');
+  else if (BOTTOMS[style]) dress(avatar, 'bottom', `bottom:${style}`, (info) => trouserPieces(info, style), null, 'bottom');
+  dress(avatar, 'shoes', 'shoes', shoePieces, null, 'shoe');
 }

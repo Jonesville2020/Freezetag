@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/addons/loaders/GLTFLoader.js';
 import { clone } from '../vendor/addons/utils/SkeletonUtils.js';
-import { Character, normalizeAppearance } from './character.js?v=avatar5';
-import { setTints } from './outfit.js?v=avatar5';
-import { applyColors } from './avatar-color.js?v=avatar5';
-import { buildHair } from './avatar-hair.js?v=avatar5';
-import { buildTop, buildBottom } from './avatar-clothes.js?v=avatar5';
-import { buildAccessory } from './avatar-accessories.js?v=avatar5';
+import { Character, normalizeAppearance } from './character.js?v=avatar7';
+import { setTints } from './outfit.js?v=avatar7';
+import { applyColors } from './avatar-color.js?v=avatar7';
+import { buildHair } from './avatar-hair.js?v=hair6';
+import { buildTop, buildBottom } from './avatar-clothes.js?v=avatar7';
+import { buildAccessory } from './avatar-accessories.js?v=avatar7';
 import { TraversalPose } from './traversal-pose.js?v=trav1';
 
 const LOCOMOTION = ['Idle_9', 'Walking', 'Running'];

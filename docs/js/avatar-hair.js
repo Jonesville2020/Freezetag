@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { attachToBone, registerTint } from './outfit.js?v=avatar5';
+import { attachToBone, registerTint } from './outfit.js?v=avatar7';
 
 // Builds hair / hats for avatar.look.style on the head bone, coloured by look.hair (and look.accent for hats).
 // Everything is authored in metres in the head mount frame (+Y up, +Z forward), fitted to the supplied head.
@@ -106,8 +106,10 @@ function toGeometry(parts, offset) {
   return geometry;
 }
 
+// Two-tone shading: darker roots/underlayer with a soft glossy sheen band around the crown.
 function defaultShade(a, v) {
-  return Math.min(1, 1 - 0.2 * smooth(0.5, 1, v) + 0.03 * Math.sin(a * 22 + v * 4));
+  const sheen = Math.exp(-(((v - 0.4) / 0.14) ** 2)) * (0.55 + 0.45 * Math.cos(a - 0.6));
+  return 0.74 - 0.12 * smooth(0.6, 1, v) + 0.22 * sheen + 0.03 * Math.sin(a * 22 + v * 4);
 }
 
 // Dome-like hair shell following the cranium down to a per-azimuth hairline.
@@ -290,6 +292,7 @@ class Sway extends THREE.Object3D {
 class Kit {
   constructor(avatar, mount) {
     const { hair, accent } = avatar.look;
+    this.phones = avatar.look.accessory === 'headphones';
     this.hair = new THREE.MeshStandardMaterial({ color: hair, roughness: 0.62, metalness: 0, vertexColors: true });
     this.accent = new THREE.MeshStandardMaterial({ color: accent, roughness: 0.7, metalness: 0, vertexColors: true });
     registerTint(avatar, 'hat', this.accent.color);
@@ -345,57 +348,80 @@ function scalpLock(a0, p0, a1, p1, { k0 = 1.07, k1 = 1.085, lift = 0.012, bend =
 }
 
 // A row of bangs across the forehead (tips end above the brows).
-function bangs(parts, { count = 7, tipY = 0.222, spread = 0.2, k0 = 1.08, k1 = 1.1, r0 = 0.03, sweep = 0 } = {}) {
+function bangs(parts, { count = 9, tipY = 0.222, spread = 0.15, k0 = 1.06, k1 = 1.07, r0 = 0.016, sweep = 0 } = {}) {
   const tip = phiAt(tipY);
   for (let i = 0; i < count; i++) {
     const a = (i - (count - 1) / 2) * spread;
-    parts.push(scalpLock(a * 0.6, 0.4, a * 1.1 + sweep, tip + 0.012 * (i % 2), { k0, k1, r0, r1: 0.005, flat: 2.2, bend: a * 0.1 + sweep * 0.1 }));
+    const len = 0.014 * ((i * 7) % 3) - 0.006;
+    parts.push(scalpLock(a * 0.6, 0.4, a * 1.05 + sweep, tip + len, { k0, k1, r0, r1: 0.001, flat: 3, bend: a * 0.1 + sweep * 0.1, shade: (t) => 0.9 + 0.2 * smooth(0.3, 1, t) * (i % 3 === 0 ? 1 : 0.4) }));
+  }
+}
+
+// Layered strands combed from the crown whorl down to (and a little past) the hairline: tapered tips, lighter streaks.
+function strands(parts, { yEnd, seed = 1, count = 30, k = 0.055, skipFront = 0.65, swirl = 0.35, r0 = 0.011, reach = 0.05, streak = 0.18, rimK = 0.012 } = {}) {
+  const rand = rng(seed);
+  for (let i = 0; i < count; i++) {
+    const a = ((i + 0.2 + 0.6 * rand()) / count) * TAU;
+    if (Math.abs(wrap(a)) < skipFront) continue;
+    const pEnd = phiAt(yEnd(a)) + reach * (0.5 + rand());
+    const p0 = 0.06 + 0.25 * rand();
+    const light = rand() < streak;
+    parts.push(scalpLock(a + swirl * 0.2, p0, a + swirl * (rand() - 0.3) * 0.5, Math.min(pEnd, 2.0), {
+      k0: 1 + k + 0.002, k1: 1 + rimK + 0.008, r0: r0 * (0.8 + 0.5 * rand()), r1: 0.001, flat: 3, n: 7, lift: 0.004,
+      shade: (t) => (light ? 1.12 : 0.92) - 0.1 * t * (light ? 0 : 1),
+    }));
   }
 }
 
 const sideburns = (parts, y = 0.15) => {
-  for (const side of [-1, 1]) parts.push(scalpLock(side * 1.25, 0.9, side * 1.47, phiAt(y), { k0: 1.055, k1: 1.045, r0: 0.014, r1: 0.003, flat: 1.5, n: 5 }));
+  for (const side of [-1, 1]) parts.push(scalpLock(side * 1.3, 1.0, side * 1.45, phiAt(y), { k0: 1.045, k1: 1.04, r0: 0.01, r1: 0.001, flat: 2, n: 5 }));
 };
 
 // Hair hanging behind the ears from the back of the head (bob / long hair).
-function skirt({ yTop, hemBack, hemSide, half, thick, curl, tooth }) {
-  const hem = (u) => lerp(hemBack, hemSide, smooth(0, 1, Math.abs(u - 0.5) * 2) ** 1.4) + tooth * Math.sin(u * 17);
+function skirt({ yTop, hemBack, hemSide, half, thick, curl, tooth, tuck = 0 }) {
+  const tri = (x) => Math.abs((x % 1 + 1) % 1 - 0.5) * 2;
+  const hem = (u) => lerp(hemBack, hemSide, smooth(0, 1, Math.abs(u - 0.5) * 2) ** 1.4) - tooth * tri(u * 7) * (0.5 + 0.5 * Math.sin(u * 23));
   return sheet({
     nu: 40, nv: 12,
     P: (u, v, out) => {
-      const sk = skin(Math.PI + (u - 0.5) * 2 * half, yTop - 0.015, 1.12);
-      const flare = 1 + curl * Math.sin(v * Math.PI * 0.85);
-      out.set(C.x + (sk.x - C.x) * flare, lerp(yTop, hem(u), v), C.z + (sk.z - C.z) * flare + 0.012 * v);
+      const y = lerp(yTop, hem(u), v);
+      const sk = skin(Math.PI + (u - 0.5) * 2 * half, Math.min(y, yTop), 1.03 + 0.05 * smooth(0.1, 0.7, v), 0.68);
+      const flare = 1 + curl * Math.sin(v * Math.PI * 0.85) - tuck * v * v;
+      out.set(C.x + (sk.x - C.x) * flare, y, C.z + (sk.z - C.z) * flare + 0.01 * v);
     },
     N: (u, v, out, p) => out.set(p.x - C.x, 0, p.z - C.z).normalize(),
     th: (u, v) => thick * smooth(0, 0.12, v) * smooth(0, 0.08, u) * smooth(0, 0.08, 1 - u) * (1 - 0.7 * smooth(0.85, 1, v)) + 0.004,
-    shade: (u, v) => Math.min(1, 0.92 - 0.14 * v + 0.04 * Math.sin(u * 60)),
+    shade: (u, v) => 0.78 + 0.2 * tri(u * 15) * (0.4 + 0.6 * v) - 0.1 * v + 0.15 * Math.exp(-(((v - 0.25) / 0.15) ** 2)),
   });
 }
 
 // ---- styles --------------------------------------------------------------
 const STYLES = {
   short(kit) {
-    const parts = [shell({ yEnd: profile(0.235, 0.16, 0.085), thick: () => 0.075 })];
-    bangs(parts, { count: 7, spread: 0.2 });
+    const yEnd = profile(0.235, 0.165, 0.09);
+    const parts = [shell({ yEnd, thick: () => 0.055, shade: (a, v) => defaultShade(a, v) * (1 - 0.3 * smooth(0.82, 1, v)) })];
+    strands(parts, { yEnd, seed: 4, count: 26, k: 0.055 });
+    bangs(parts);
     sideburns(parts);
     kit.add(parts);
   },
 
   side(kit) {
-    const parts = [shell({ yEnd: profile(0.235, 0.16, 0.085), thick: (a) => 0.07 + 0.03 * (0.5 + 0.5 * Math.sin(a)) })];
+    const yEnd = profile(0.235, 0.165, 0.09);
+    const parts = [shell({ yEnd, thick: (a) => 0.055 + 0.015 * (0.5 + 0.5 * Math.sin(a)) })];
+    strands(parts, { yEnd, seed: 9, count: 22, k: 0.06, skipFront: 0.9 });
     const tip = phiAt(0.215);
-    for (let i = 0; i < 5; i++) {
-      parts.push(scalpLock(-0.5 + 0.17 * i, 0.3, 0.35 + 0.2 * i, tip - 0.015 * i, { k0: 1.08 + i * 0.004, k1: 1.1, lift: 0.015, r0: 0.032, r1: 0.003, flat: 2.3, bend: -0.12, n: 7 }));
+    for (let i = 0; i < 7; i++) {
+      parts.push(scalpLock(-0.55 + 0.14 * i, 0.3, 0.3 + 0.16 * i, tip - 0.012 * i, { k0: 1.065 + i * 0.002, k1: 1.08, lift: 0.01, r0: 0.018, r1: 0.001, flat: 3, bend: -0.12, n: 7, shade: (t) => 0.92 + 0.2 * smooth(0.3, 1, t) * (i % 2) }));
     }
-    parts.push(scalpLock(-0.9, 0.5, 0.3, phiAt(0.245), { k0: 1.09, k1: 1.11, lift: 0.025, r0: 0.04, r1: 0.006, flat: 1.8, bend: -0.2, n: 8 }));
+    parts.push(scalpLock(-0.9, 0.5, 0.3, phiAt(0.245), { k0: 1.07, k1: 1.085, lift: 0.015, r0: 0.024, r1: 0.002, flat: 2.6, bend: -0.2, n: 8, shade: (t) => 0.95 + 0.15 * t }));
     sideburns(parts);
     kit.add(parts);
   },
 
   spiky(kit) {
     const rand = rng(11);
-    const parts = [shell({ yEnd: profile(0.235, 0.16, 0.085), thick: () => 0.05 })];
+    const parts = [shell({ yEnd: profile(0.235, 0.165, 0.09), thick: () => 0.045 })];
     const spike = (a, phi, len, lean, r) => {
       const base = skinPhi(a, phi, 1.02), n = surfaceNormal(base);
       const dir = n.clone().multiplyScalar(0.7).add(UP.clone().multiplyScalar(0.7)).addScaledVector(V(Math.sin(a), 0, Math.cos(a)), lean - 0.5).normalize();
@@ -404,36 +430,42 @@ const STYLES = {
         rf: (t) => r * (1 - t * 0.98) ** 0.9, flat: 1.15, sides: 8, hint: n, samples: 10, shade: (t) => 0.82 + 0.18 * t,
       }));
     };
-    spike(0, 0.12, 0.11, 0.5, 0.04);
-    for (let i = 0; i < 6; i++) spike(i * TAU / 6 + 0.3, 0.55, 0.095, 0.6, 0.036);
+    spike(0, 0.12, 0.1, 0.5, 0.03);
+    for (let i = 0; i < 6; i++) spike(i * TAU / 6 + 0.3, 0.55, 0.085, 0.6, 0.027);
     for (let i = 0; i < 9; i++) {
       const a = i * TAU / 9 + 0.1;
-      if (Math.abs(wrap(a)) >= 0.5) spike(a, 1.0, 0.085, 0.7, 0.032);
+      if (Math.abs(wrap(a)) >= 0.5) spike(a, 1.0, 0.075, 0.7, 0.024);
     }
-    for (const a of [-0.55, 0, 0.55]) spike(a, a === 0 ? 0.6 : 0.78, 0.085, 0.55, 0.03);
+    for (const a of [-0.55, 0, 0.55]) spike(a, a === 0 ? 0.6 : 0.78, 0.075, 0.55, 0.022);
     kit.add(parts);
   },
 
   bob(kit) {
-    const parts = [shell({ yEnd: profile(0.232, 0.15, 0.1), thick: () => 0.09 })];
-    bangs(parts, { count: 7, tipY: 0.218, spread: 0.2, k0: 1.095, k1: 1.11 });
+    const yEnd = profile(0.232, 0.15, 0.1);
+    const parts = [shell({ yEnd, thick: () => 0.06 })];
+    strands(parts, { yEnd, seed: 2, count: 22, k: 0.06, reach: 0.02 });
+    bangs(parts, { tipY: 0.218 });
     sideburns(parts);
-    parts.push(skirt({ yTop: 0.15, hemBack: 0.0, hemSide: 0.075, half: Math.PI - 1.8, thick: 0.04, curl: 0.07, tooth: 0.006 }));
+    parts.push(skirt({ yTop: 0.22, hemBack: 0.02, hemSide: 0.09, half: Math.PI - 2.05, thick: 0.022, curl: 0.03, tooth: 0.016, tuck: 0.04 }));
     kit.add(parts);
   },
 
   long(kit) {
-    const parts = [shell({ yEnd: profile(0.232, 0.155, 0.1), thick: () => 0.08 })];
-    bangs(parts, { count: 7, tipY: 0.218, spread: 0.2, k0: 1.09, k1: 1.105 });
+    const yEnd = profile(0.232, 0.155, 0.1);
+    const parts = [shell({ yEnd, thick: () => 0.06 })];
+    strands(parts, { yEnd, seed: 6, count: 22, k: 0.06, reach: 0.02 });
+    bangs(parts, { tipY: 0.218 });
     sideburns(parts);
     kit.add(parts);
     kit.swing(kit.root, V(C.x, 0.13, C.z - 0.1), { gain: 0.035, stiffness: 13, damping: 0.35, gravity: 0.35, limitX: [-0.3, 0.45], limitZ: [-0.25, 0.25] },
-      [skirt({ yTop: 0.14, hemBack: -0.13, hemSide: 0.015, half: Math.PI - 1.95, thick: 0.03, curl: 0.07, tooth: 0.012 })]);
+      [skirt({ yTop: 0.22, hemBack: -0.085, hemSide: 0.03, half: Math.PI - 2.1, thick: 0.02, curl: 0.03, tooth: 0.03, tuck: 0.06 })]);
   },
 
   ponytail(kit) {
-    const parts = [shell({ yEnd: profile(0.235, 0.17, 0.1), thick: () => 0.07 })];
-    bangs(parts, { count: 6, spread: 0.24 });
+    const yEnd = profile(0.235, 0.17, 0.1);
+    const parts = [shell({ yEnd, thick: () => 0.055 })];
+    strands(parts, { yEnd, seed: 12, count: 20, k: 0.055, reach: 0.01 });
+    bangs(parts);
     sideburns(parts);
     kit.add(parts);
 
@@ -447,25 +479,28 @@ const STYLES = {
         tube(lower, { rf: (t) => r * (1 - 0.95 * t ** 1.3), flat: 1.15, hint: SIDE, sides: 10, samples: 14, capStart: false, shade: (t) => 1 - 0.15 * t }),
       ];
     };
-    const tails = [tail(0, 0.042, 1), tail(0.03, 0.026, 0.85), tail(-0.03, 0.026, 0.92)];
-    const tie = band(root.clone().add(V(0, 0.003, -0.028)), V(0, 0.2, -1), 0.034, 0.011);
+    const tails = [tail(0, 0.03, 1), tail(0.022, 0.019, 0.85), tail(-0.022, 0.019, 0.92)];
+    const tie = band(root.clone().add(V(0, 0.003, -0.026)), V(0, 0.2, -1), 0.026, 0.008);
     const sway = kit.swing(kit.root, root, { gain: 0.045, stiffness: 15, damping: 0.28, gravity: 0.35, limitX: [-0.35, 0.55], limitZ: [-0.4, 0.4] }, tails.map((t) => t[0]), [tie]);
     kit.swing(sway, mid.clone(), { gain: 0.05, stiffness: 12, damping: 0.22, gravity: 0.25, limitX: [-0.5, 0.6], limitZ: [-0.5, 0.5] }, tails.map((t) => t[1]));
   },
 
   pigtails(kit) {
-    const parts = [shell({ yEnd: profile(0.235, 0.18, 0.11), thick: () => 0.065 })];
-    bangs(parts, { count: 6, spread: 0.24, k0: 1.075, k1: 1.09 });
+    const yEnd = profile(0.235, 0.18, 0.11);
+    const parts = [shell({ yEnd, thick: () => 0.055 })];
+    strands(parts, { yEnd, seed: 5, count: 18, k: 0.055, reach: 0.01 });
+    bangs(parts);
     kit.add(parts);
+    const zo = kit.phones ? -0.09 : 0; // keep the tails behind the headphone cups
     for (const side of [-1, 1]) {
       const X = (x) => C.x + side * x;
-      const root = V(X(0.115), 0.225, -0.04);
-      const upper = [root, V(X(0.165), 0.215, -0.045), V(X(0.205), 0.17, -0.05), V(X(0.215), 0.11, -0.05)];
-      const lower = [upper[3].clone(), V(X(0.22), 0.05, -0.045), V(X(0.225), -0.01, -0.035), V(X(0.245), -0.065, -0.02), V(X(0.265), -0.09, 0)];
-      const tie = band(V(X(0.16), 0.217, -0.045), V(side, -0.25, 0), 0.034, 0.012);
-      const tie2 = band(V(X(0.218), 0.088, -0.05), V(0, -1, 0.05), 0.04, 0.011);
-      const top = tube(upper, { rf: (t) => 0.036 + 0.01 * Math.sin(t * 3), flat: 1.1, sides: 10, capEnd: false, shade: (t) => 0.82 + 0.18 * t });
-      const low = tube(lower, { rf: (t) => 0.042 * (1 - 0.9 * t ** 1.4) + 0.002, flat: 1.1, sides: 10, samples: 16, capStart: false, shade: (t) => 1 - 0.14 * t });
+      const root = V(X(0.115), 0.225, -0.04 + zo);
+      const upper = [root, V(X(0.165), 0.215, -0.045 + zo), V(X(0.205), 0.17, -0.05 + zo), V(X(0.215), 0.11, -0.05 + zo)];
+      const lower = [upper[3].clone(), V(X(0.22), 0.05, -0.045 + zo), V(X(0.225), -0.01, -0.035 + zo), V(X(0.245), -0.065, -0.02 + zo), V(X(0.265), -0.09, zo)];
+      const tie = band(V(X(0.16), 0.217, -0.045 + zo), V(side, -0.25, 0), 0.026, 0.009);
+      const tie2 = band(V(X(0.218), 0.088, -0.05 + zo), V(0, -1, 0.05), 0.03, 0.008);
+      const top = tube(upper, { rf: (t) => 0.026 + 0.006 * Math.sin(t * 3), flat: 1.1, sides: 10, capEnd: false, shade: (t) => 0.82 + 0.18 * t });
+      const low = tube(lower, { rf: (t) => 0.03 * (1 - 0.92 * t ** 1.2) + 0.001, flat: 1.1, sides: 10, samples: 16, capStart: false, shade: (t) => 1 - 0.14 * t });
       const lim = side > 0 ? { limitZ: [-0.05, 0.4] } : { limitZ: [-0.4, 0.05] };
       const sway = kit.swing(kit.root, root, { gain: 0.03, stiffness: 15, damping: 0.3, gravity: 0.3, limitX: [-0.35, 0.4], ...lim }, [top], [tie]);
       kit.swing(sway, upper[3], { gain: 0.04, stiffness: 13, damping: 0.25, gravity: 0.25, limitX: [-0.4, 0.5], ...lim }, [low], [tie2]);
@@ -473,13 +508,15 @@ const STYLES = {
   },
 
   buns(kit) {
-    const parts = [shell({ yEnd: profile(0.235, 0.17, 0.11), thick: () => 0.065 })], acc = [];
-    bangs(parts, { count: 6, spread: 0.24, k0: 1.075, k1: 1.09 });
+    const yEnd = profile(0.235, 0.17, 0.11);
+    const parts = [shell({ yEnd, thick: () => 0.055 })], acc = [];
+    strands(parts, { yEnd, seed: 8, count: 18, k: 0.055, reach: 0.01 });
+    bangs(parts);
     for (const side of [-1, 1]) {
-      const c = V(C.x + side * 0.085, 0.317, C.z - 0.035);
-      parts.push(ball(c.x, c.y, c.z, 0.062, { sy: 0.92, detail: 16, shade: (p) => 0.78 + 0.22 * smooth(-0.04, 0.06, p.y - c.y) }));
-      for (let k = 0; k < 3; k++) parts.push(band(c.clone().add(V(0, 0.012 * (k - 1), 0)), V(0.2 * (k - 1), 1, 0.2), 0.056 * (1 - 0.1 * Math.abs(k - 1)), 0.005, () => 0.8));
-      acc.push(band(c.clone().add(V(0, -0.04, 0)), V(side * 0.35, 1, 0), 0.048, 0.01));
+      const c = V(C.x + side * 0.08, 0.305, C.z - 0.035);
+      parts.push(ball(c.x, c.y, c.z, 0.05, { sy: 0.92, detail: 16, shade: (p) => 0.78 + 0.22 * smooth(-0.04, 0.06, p.y - c.y) }));
+      for (let k = 0; k < 3; k++) parts.push(band(c.clone().add(V(0, 0.012 * (k - 1), 0)), V(0.2 * (k - 1), 1, 0.2), 0.046 * (1 - 0.1 * Math.abs(k - 1)), 0.004, () => 0.8));
+      acc.push(band(c.clone().add(V(0, -0.032, 0)), V(side * 0.35, 1, 0), 0.04, 0.008));
     }
     kit.add(parts, acc);
   },
@@ -493,41 +530,43 @@ const STYLES = {
       bulge: (a, phi) => {
         const front = Math.max(0, Math.cos(a)) ** 1.5 * smooth(0.4, 1.1, phi);
         const lumps = 0.035 * Math.sin(a * 11 + ph[0]) * Math.sin(phi * 13 + ph[1]) + 0.025 * Math.sin(a * 17 + ph[2] + phi * 7) * Math.cos(phi * 5 + ph[3]);
-        return (0.24 * (1 - 0.8 * front) + lumps) * smooth(0.12, 0.35, phi);
+        return (0.16 * (1 - 0.8 * front) + lumps * 0.8) * smooth(0.12, 0.35, phi);
       },
-      shade: (a, v) => Math.min(1, 1 - 0.2 * smooth(0.5, 1, v) + 0.06 * Math.sin(a * 11 + v * 13)),
+      shade: (a, v) => 0.8 - 0.1 * smooth(0.5, 1, v) + 0.2 * Math.exp(-(((v - 0.4) / 0.2) ** 2)) + 0.06 * Math.sin(a * 11 + v * 13),
     })];
     const puff = (a, y, k, r) => {
       const p = skin(a, y, k, 0.8).add(V(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.01));
-      parts.push(ball(p.x, p.y, p.z, r * (0.9 + 0.2 * rand()), { detail: 9, shade: (q, n) => 0.75 + 0.25 * clamp(0.6 + 0.8 * Math.max(0, n.y), 0, 1) }));
+      parts.push(ball(p.x, p.y, p.z, r * (0.9 + 0.2 * rand()), { detail: 9, shade: (q, n) => 0.7 + 0.35 * clamp(0.5 + 0.9 * Math.max(0, n.y), 0, 1) }));
     };
     for (let i = 0; i < 16; i++) {
       const a = (i + 0.5) / 16 * TAU;
       const t = Math.abs(wrap(a));
-      if (t < 0.9) { puff(a, 0.262 - 0.01 * (i % 2), 1.1, 0.032); continue; }
-      puff(a, Math.max(yEnd(a) + 0.03, 0.06), 1.2 + 0.03 * smooth(1.2, 2.5, t), 0.036);
+      if (t < 0.9) { puff(a, 0.255 - 0.01 * (i % 2), 1.06, 0.024); continue; }
+      puff(a, Math.max(yEnd(a) + 0.03, 0.08), 1.1 + 0.03 * smooth(1.2, 2.5, t), 0.027);
     }
-    for (let i = 0; i < 10; i++) puff(i / 10 * TAU + 0.3, 0.26 + 0.03 * (i % 2), 1.18, 0.045);
+    for (let i = 0; i < 10; i++) puff(i / 10 * TAU + 0.3, 0.26 + 0.03 * (i % 2), 1.1, 0.032);
     kit.add(parts);
   },
 
   bun(kit) {
-    const parts = [shell({ yEnd: profile(0.236, 0.165, 0.1), thick: () => 0.065 })], acc = [];
-    bangs(parts, { count: 6, spread: 0.24, tipY: 0.224, k0: 1.075, k1: 1.09 });
+    const yEnd = profile(0.236, 0.165, 0.1);
+    const parts = [shell({ yEnd, thick: () => 0.055 })], acc = [];
+    strands(parts, { yEnd, seed: 3, count: 18, k: 0.055, reach: 0.01 });
+    bangs(parts, { tipY: 0.224 });
     sideburns(parts);
-    const c = V(C.x, 0.36, C.z - 0.035);
-    parts.push(ball(c.x, c.y, c.z, 0.075, { sy: 0.9, detail: 16, shade: (p) => 0.78 + 0.22 * smooth(-0.05, 0.07, p.y - c.y) }));
-    for (let k = 0; k < 3; k++) parts.push(band(c.clone().add(V(0, 0.012 * (k - 1), 0)), V(0.15 * (k - 1), 1, 0.1 * k), 0.068 * (1 - 0.12 * Math.abs(k - 1)), 0.005, () => 0.78));
-    acc.push(band(c.clone().add(V(0, -0.045, 0)), UP, 0.058, 0.011));
+    const c = V(C.x, 0.345, C.z - 0.035);
+    parts.push(ball(c.x, c.y, c.z, 0.056, { sy: 0.9, detail: 16, shade: (p) => 0.78 + 0.22 * smooth(-0.05, 0.07, p.y - c.y) }));
+    for (let k = 0; k < 3; k++) parts.push(band(c.clone().add(V(0, 0.012 * (k - 1), 0)), V(0.15 * (k - 1), 1, 0.1 * k), 0.051 * (1 - 0.12 * Math.abs(k - 1)), 0.004, () => 0.78));
+    acc.push(band(c.clone().add(V(0, -0.034, 0)), UP, 0.043, 0.008));
     kit.add(parts, acc);
   },
 
   cap(kit) {
     // Hair peeking out below the cap at the nape and above the ears.
-    const under = shell({ yEnd: profile(0.26, 0.15, 0.07), thick: () => 0.05, floor: 0.9, shade: () => 0.55 });
+    const under = shell({ yEnd: profile(0.26, 0.15, 0.07), thick: () => 0.04, floor: 0.9, shade: () => 0.55 });
     const edge = profile(0.215, 0.185, 0.16);
     const dome = shell({
-      yEnd: edge, thick: () => 0.12, rimK: 0.1, span: 0.02, na: 64, nv: 18,
+      yEnd: edge, thick: () => 0.095, rimK: 0.08, span: 0.02, na: 64, nv: 18,
       bulge: (a, phi) => 0.004 * Math.pow(Math.abs(Math.cos(a * 3)), 12) * smooth(0.1, 0.5, phi),
       shade: (a, v) => Math.min(1, 0.98 - 0.08 * smooth(0.9, 1, v) + 0.03 * Math.cos(a * 6)),
     });
@@ -548,17 +587,12 @@ const STYLES = {
   },
 
   beanie(kit) {
-    const parts = [shell({ yEnd: profile(0.27, 0.15, 0.06), thick: () => 0.06, floor: 0.9, shade: () => 0.82 })], acc = [];
-    const edge = profile(0.215, 0.185, 0.15), k = 1.115;
+    const parts = [shell({ yEnd: profile(0.27, 0.15, 0.06), thick: () => 0.045, floor: 0.9, shade: () => 0.82 })], acc = [];
+    const edge = profile(0.225, 0.195, 0.17), k = 1.09;
     parts.push(shell({
       yEnd: (a) => edge(a) + 0.045, thick: () => k - 1, rimK: k - 1, span: 0.02, na: 64, nv: 16,
       bulge: (a) => 0.003 * Math.sin(a * 36), shade: (a) => 0.94 + 0.05 * Math.sin(a * 36),
     }));
-    for (let i = 0; i < 6; i++) {
-      const a = (i - 2.5) * 0.2, base = skin(a, 0.232, 1.06);
-      const dir = V(a * 0.6, -1, 0.35).normalize();
-      parts.push(tube([base.clone().add(V(0, 0.02, 0)), base.clone().add(V(0, 0, 0.012)), base.clone().addScaledVector(dir, 0.028).add(V(0, 0, 0.016))], { r0: 0.022, r1: 0.004, flat: 1.6, shade: () => 0.88 }));
-    }
     acc.push(sheet({
       nu: 96, nv: 6, wrapU: true,
       P: (u, v, out) => { const a = u * TAU; out.copy(skin(a, edge(a) + v * 0.05, k + 0.012)); },
@@ -566,11 +600,11 @@ const STYLES = {
       th: (u, v) => (0.016 + 0.0025 * Math.cos(u * 120)) * smooth(0, 0.12, v) * smooth(0, 0.12, 1 - v) + 0.003,
       shade: (u) => 0.92 + 0.08 * Math.cos(u * 120),
     }));
-    const rand = rng(5), top = skinPhi(0, 0, k), pom = V(top.x, top.y + 0.035, top.z);
-    acc.push(ball(pom.x, pom.y, pom.z, 0.045, { detail: 14, shade: (p) => 0.88 + 0.12 * smooth(-0.05, 0.05, p.y - pom.y) }));
+    const rand = rng(5), top = skinPhi(0, 0, k), pom = V(top.x, top.y + 0.028, top.z);
+    acc.push(ball(pom.x, pom.y, pom.z, 0.034, { detail: 14, shade: (p) => 0.88 + 0.12 * smooth(-0.05, 0.05, p.y - pom.y) }));
     for (let i = 0; i < 18; i++) {
-      const p = pom.clone().addScaledVector(V(rand() - 0.5, rand() - 0.2, rand() - 0.5).normalize(), 0.036);
-      acc.push(ball(p.x, p.y, p.z, 0.014 + 0.006 * rand(), { detail: 6, shade: () => 0.95 }));
+      const p = pom.clone().addScaledVector(V(rand() - 0.5, rand() - 0.2, rand() - 0.5).normalize(), 0.027);
+      acc.push(ball(p.x, p.y, p.z, 0.011 + 0.005 * rand(), { detail: 6, shade: () => 0.95 }));
     }
     kit.add(parts, acc);
   },
@@ -579,18 +613,18 @@ const STYLES = {
     const rand = rng(3);
     const ph = Array.from({ length: 3 }, () => rand() * TAU);
     kit.add([shell({
-      yEnd: profile(0.238, 0.13, 0.08), thick: () => 0.012, floor: 0.9, na: 72, nv: 22, span: 0.4,
+      yEnd: profile(0.238, 0.12, 0.05), thick: () => 0.012, floor: 0.9, na: 72, nv: 22, span: 0.18,
       bulge: (a, phi) => {
         const front = Math.max(0, Math.cos(a)) ** 1.5 * smooth(0.4, 1.1, phi);
         const lumps = 0.03 * Math.sin(a * 7 + ph[0]) * Math.sin(phi * 9 + ph[1]) + 0.02 * Math.sin(a * 13 + ph[2] + phi * 4);
-        return (0.5 * (1 - 0.85 * front) + lumps) * smooth(0.15, 0.4, phi);
+        return (0.3 * (1 - 0.55 * front) + lumps * 0.8) * smooth(0.1, 0.35, phi);
       },
-      shade: (a, v) => Math.min(1, 1 - 0.18 * smooth(0.55, 1, v) + 0.05 * Math.sin(a * 15 + v * 9)),
+      shade: (a, v) => 0.82 - 0.1 * smooth(0.55, 1, v) + 0.2 * Math.exp(-(((v - 0.45) / 0.2) ** 2)) + 0.05 * Math.sin(a * 15 + v * 9),
     })]);
   },
 
   mohawk(kit) {
-    const parts = [shell({ yEnd: profile(0.235, 0.15, 0.09), thick: () => 0.012, rimK: 0.006, shade: () => 0.62 })];
+    const parts = [shell({ yEnd: profile(0.235, 0.15, 0.09), thick: () => 0.035, rimK: 0.028, shade: () => 0.62 })];
     const n = 11, ridge = [];
     for (let i = 0; i < n; i++) {
       const t = i / (n - 1);
@@ -598,22 +632,24 @@ const STYLES = {
       const dir = surfaceNormal(p).multiplyScalar(0.55).add(UP).normalize();
       dir.z -= 0.15 * (t - 0.35);
       dir.normalize();
-      const h = 0.085 - 0.02 * Math.abs(t - 0.45);
+      const h = 0.075 - 0.02 * Math.abs(t - 0.45);
       parts.push(tube([p.clone().addScaledVector(dir, -0.015), p, p.clone().addScaledVector(dir, h * 0.5).add(V(0, 0, -0.008)), p.clone().addScaledVector(dir, h).add(V(0, 0, -0.02 - 0.02 * t))], {
-        rf: (u) => 0.036 * (1 - u * 0.95) ** 0.8, flat: 0.5, hint: SIDE, samples: 10, shade: (u) => 0.8 + 0.2 * u,
+        rf: (u) => 0.028 * (1 - u * 0.95) ** 0.8, flat: 0.5, hint: SIDE, samples: 10, shade: (u) => 0.8 + 0.2 * u,
       }));
       ridge.push(p);
     }
-    parts.push(tube(ridge, { rf: () => 0.03, hint: SIDE, samples: 40, shade: () => 0.8 }));
+    parts.push(tube(ridge, { rf: () => 0.022, hint: SIDE, samples: 40, shade: () => 0.8 }));
     kit.add(parts);
   },
 
   braid(kit) {
-    const parts = [shell({ yEnd: profile(0.235, 0.165, 0.1), thick: () => 0.07 })];
-    bangs(parts, { count: 6, spread: 0.24 });
+    const yEnd = profile(0.235, 0.165, 0.1);
+    const parts = [shell({ yEnd, thick: () => 0.055 })];
+    strands(parts, { yEnd, seed: 14, count: 20, k: 0.055, reach: 0.01 });
+    bangs(parts);
     sideburns(parts);
     const root = V(C.x, 0.12, C.z - 0.125);
-    parts.push(ball(root.x, root.y - 0.01, root.z + 0.015, 0.05, { sy: 1.1, sz: 0.8, shade: () => 0.85 }));
+    parts.push(ball(root.x, root.y - 0.01, root.z + 0.015, 0.04, { sy: 1.1, sz: 0.8, shade: () => 0.85 }));
     kit.add(parts);
 
     const z = (i) => C.z - 0.145 - 0.012 * Math.sin(i / 11 * Math.PI);
@@ -621,15 +657,15 @@ const STYLES = {
       const out = [];
       for (let i = from; i < to; i++) {
         const y = lerp(y0, y1, (i - from) / (to - from)), odd = i % 2 ? 1 : -1;
-        out.push(ball(C.x + odd * 0.007, y, z(i), 0.037 * (1 - 0.45 * (i / 11) ** 1.5), {
+        out.push(ball(C.x + odd * 0.007, y, z(i), 0.028 * (1 - 0.5 * (i / 11) ** 1.5), {
           sy: 0.95, sz: 0.9, rot: [0, 0, odd * 0.6], detail: 10, shade: (p) => 0.85 + 0.15 * smooth(-0.02, 0.02, Math.sin((p.y - y) * 90 + odd)),
         }));
       }
       return out;
     };
     const lastY = -0.105, lastZ = z(10);
-    const end = tube([V(C.x, lastY - 0.02, lastZ), V(C.x, lastY - 0.075, lastZ - 0.004)], { rf: (t) => 0.026 * (1 - 0.85 * t), flat: 1.2, hint: SIDE, shade: () => 0.8 });
-    const tie = band(V(C.x, lastY - 0.028, lastZ), UP, 0.024, 0.01);
+    const end = tube([V(C.x, lastY - 0.02, lastZ), V(C.x, lastY - 0.075, lastZ - 0.004)], { rf: (t) => 0.019 * (1 - 0.85 * t), flat: 1.2, hint: SIDE, shade: () => 0.8 });
+    const tie = band(V(C.x, lastY - 0.028, lastZ), UP, 0.018, 0.007);
     const sway = kit.swing(kit.root, root, { gain: 0.04, stiffness: 15, damping: 0.28, gravity: 0.3, limitX: [-0.35, 0.5], limitZ: [-0.35, 0.35] }, segs(0, 6, 0.1, 0.0));
     kit.swing(sway, V(C.x, 0.0, C.z - 0.15), { gain: 0.05, stiffness: 12, damping: 0.22, gravity: 0.25, limitX: [-0.5, 0.6], limitZ: [-0.5, 0.5] }, segs(6, 11, -0.02, lastY).concat([end]), [tie]);
   },

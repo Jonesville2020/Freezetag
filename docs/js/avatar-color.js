@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { findSkinnedMesh, registerTint } from './outfit.js?v=avatar5';
+import { findSkinnedMesh, registerTint } from './outfit.js?v=avatar7';
 
 // Recolours the baked texture (skin, top, bottoms, shoes) per avatar from avatar.look.
 // A region mask (R skin, G shirt, B pants, A shoes) is built once per geometry from the
@@ -196,7 +196,7 @@ export function applyColors(avatar) {
   const look = avatar.look;
   const material = mesh.material.clone();
   delete material.userData.avatarShared;
-  const style = look.top === 'striped' ? 1 : look.top === 'jersey' ? 2 : 0;
+  const style = 0;  // prints and stripes are part of the garment shells now
   const { box, torso } = regions;
   const uniforms = {
     ftRegion: { value: regions.texture },

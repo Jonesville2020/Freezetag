@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SEEKER_COLOR } from './character.js?v=avatar5';
+import { SEEKER_COLOR } from './character.js?v=avatar7';
 
 // Shared helpers for dressing the supplied (baked, skinned) character.
 // Builders (avatar-color/hair/clothes/accessories.js) all receive the Avatar and
@@ -57,7 +57,8 @@ export function regionBox(avatar, boneNames) {
 const SEEKER_TINT = {
   shirt: new THREE.Color(SEEKER_COLOR),
   hat: new THREE.Color(SEEKER_COLOR),
-  trim: new THREE.Color(0xffe6e9),
+  trim: new THREE.Color(0xfff1ee),
+  ink: new THREE.Color(0xfff1ee),
 };
 
 export function registerTint(avatar, role, color, scale = 1) {

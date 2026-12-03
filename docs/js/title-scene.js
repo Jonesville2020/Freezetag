@@ -1,5 +1,5 @@
 import { buildProp } from './props.js?v=render3';
-import { ROSTER_BY_ID } from './roster.js?v=avatar5';
+import { ROSTER_BY_ID } from './roster.js?v=avatar7';
 import { modeById, easeInOut, damp, lerpPose, lerpMood, fitFov, TRANSITION_SECONDS } from './title-modes.js?v=hub6';
 
 // Live 3D backdrop for the title screen: a sunny park where one red, marked seeker chases runners
@@ -10,7 +10,7 @@ const TAU = Math.PI * 2;
 // Play area (world x/z) the kids roam; wander paths are wide figure-8s across it.
 const BOUNDS = { x0: -9.5, x1: 11, z0: -7, z1: 7.5 };
 const WANDER = { cx: 0.8, cz: 0.2, ax: 9.2, az: 6 };
-const RUN_SPEED = 3.9, SEEK_SPEED = 4.7, SEEK_DASH = 6.6, MAX_FROZEN = 2;
+const RUN_SPEED = 3.9, SEEK_SPEED = 3.1, SEEK_DASH = 4.3, MAX_FROZEN = 2;
 // Props to run round: [x, z, radius].
 const OBSTACLES = [
   [-8.4, -4.6, 1.0], [8.8, -3.8, 1.0], [2.2, -8.6, 1.0], [-11, 4, 1.0], [9.6, 4.4, 1.3],
@@ -444,13 +444,17 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
         // Aim ahead of a fleeing runner, and arc round props.
         const lead = Math.min(0.5, d / 8);
         const [ax, az] = avoidance(S.pos);
-        steer(S, dx + target.vel[0] * lead + ax * 2.2 * d / (d + 3), dz + target.vel[1] * lead + az * 2.2 * d / (d + 3), S.dash > 0 ? SEEK_DASH : SEEK_SPEED * (frozenList.length >= MAX_FROZEN ? 0.5 : 1), dt, 0.45);
-        reach = d < 2.6;
-      } else { steer(S, 0, 0, 0, dt, 0.45); reach = true; }
+        steer(S, dx + target.vel[0] * lead + ax * 2.2 * d / (d + 3), dz + target.vel[1] * lead + az * 2.2 * d / (d + 3), S.dash > 0 ? SEEK_DASH : SEEK_SPEED, dt, 0.45);
+        reach = d < 1.7;
+      } else { steer(S, 0, 0, 0, dt, 0.45); }
       if (d < 0.95 && S.pause <= 0 && target.state === 'run' && frozenList.length < MAX_FROZEN) {
+        // Only some lunges connect; a miss gives the runner a burst of speed to escape.
+        if (Math.random() > 0.4) { S.pause = 1.2; S.dash = 0; S.chase = 0; target.escape = 1.2; S.target = null; }
+        else {
         target.state = 'frozen'; target.t = 0; target.thaw = 0; target.vel = [0, 0]; target.rescuer = null; target.rescuing = null; target.rescueT = 0;
         burst(target.pos[0], target.pos[1]);
         S.pause = 0.9; S.target = null; S.dash = 0;
+        }
       }
     } else steer(S, 0, 0, 0, dt, 0.45);
     sim.seeker.reach = reach;
@@ -481,7 +485,8 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
       if (f && f.state !== 'frozen') r.rescuing = null;
       const ph = r.phase + time * r.w;
       let goalX = WANDER.cx + WANDER.ax * Math.sin(ph) * r.sx, goalZ = WANDER.cz + WANDER.az * Math.sin(ph * 2 + r.lag);
-      let speed = RUN_SPEED * r.speed;
+      r.escape = Math.max(0, (r.escape || 0) - dt);
+      let speed = RUN_SPEED * r.speed * (r.escape > 0 ? 1.25 : 1);
       let reaching = false;
       if (r.rescuing) {
         const fx = r.pos[0] - r.rescuing.pos[0], fz = r.pos[1] - r.rescuing.pos[1], fl = Math.hypot(fx, fz) || 1;
