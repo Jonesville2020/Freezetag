@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { World, LAYOUTS, SIZE, HALF } from './world.js?v=arena2c1';
 import { Character, RUNNER_COLORS, SEEKER_COLOR, normalizeAppearance } from './character.js?v=avatar7';
-import { Avatar, loadAvatar } from './avatar.js?v=avatar7';
-import { CharacterStudio } from './studio.js?v=avatar7';
+import { Avatar, loadAvatar } from './avatar.js?v=avatar8';
+import { CharacterStudio } from './studio.js?v=avatar8';
 import { ROSTER, loadAppearance, resolveAppearance, presetOf, assignCpus } from './roster.js?v=avatar7';
 import { NameTag } from './nametag.js?v=avatar7';
 import { ChaseCamera } from './camera.js?v=trav2';

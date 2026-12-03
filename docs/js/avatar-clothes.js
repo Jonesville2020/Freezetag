@@ -83,7 +83,7 @@ function lerpVert(a, b, t, cut) {
   return {
     p: a.p.clone().lerp(b.p, t), n: a.n.clone().lerp(b.n, t).normalize(),
     uv: [lerp(a.uv[0], b.uv[0], t), lerp(a.uv[1], b.uv[1], t)],
-    aw: lerp(a.aw, b.aw, t), ...mixSkin(a, b, t), bone: t < 0.5 ? a.bone : b.bone, tag: t < 0.5 ? a.tag : b.tag, cut,
+    aw: lerp(a.aw, b.aw, t), ...(a.p0 && b.p0 ? { p0: a.p0.clone().lerp(b.p0, t) } : {}), ...mixSkin(a, b, t), bone: t < 0.5 ? a.bone : b.bone, tag: t < 0.5 ? a.tag : b.tag, cut,
   };
 }
 
@@ -120,9 +120,18 @@ function clipAll(tris, fns) {
 }
 
 function finish(tris, offset, move) {
+  // Seam vertices are duplicated with different normals; pushing them apart tears shards, so coincident ones share one normal.
+  const key = (v) => `${Math.round(v.p.x * 2e4)},${Math.round(v.p.y * 2e4)},${Math.round(v.p.z * 2e4)}`;
+  const shared = new Map();
+  for (const t of tris) for (const v of t) {
+    const k = key(v);
+    if (!shared.has(k)) shared.set(k, new THREE.Vector3());
+    shared.get(k).add(v.n);
+  }
   return tris.map((t) => {
     const out = t.map((v) => {
-      const c = { ...v, p: v.p.clone(), n: v.n.clone(), uv: [...v.uv] };
+      const n = shared.get(key(v)).clone();
+      const c = { ...v, p: v.p.clone(), p0: v.p.clone(), n: n.lengthSq() > 1e-8 ? n.normalize() : v.n.clone(), uv: [...v.uv] };
       c.p.addScaledVector(c.n, offset(v));
       move?.(c, v);
       return c;
@@ -187,7 +196,8 @@ function paint(tris, rules) {
   let rest = tris;
   const done = [];
   for (const r of rules) {
-    const { keep, drop } = clip(rest, r.f);
+    // Paint boundaries use the unfitted surface so sleeve pulling never makes them ragged.
+    const { keep, drop } = clip(rest, (v) => r.f(v.p0 ? { ...v, p: v.p0 } : v));
     done.push(...setRole(keep, r.role));
     rest = drop;
   }
@@ -408,15 +418,25 @@ function armFrame(info, side) {
 
 // Sleeve radius around the arm line by arm parameter s (0 shoulder .. 1 wrist); smooths over the baked sleeve step.
 const ARM_RADIUS = [[0, 0.055], [0.12, 0.062], [0.25, 0.058], [0.4, 0.045], [0.5, 0.038], [0.65, 0.033], [0.8, 0.028], [1, 0.026]];
-const armRadius = (s) => {
-  if (s <= 0) return ARM_RADIUS[0][1];
-  for (let i = 1; i < ARM_RADIUS.length; i++) {
-    if (s <= ARM_RADIUS[i][0]) return lerp(ARM_RADIUS[i - 1][1], ARM_RADIUS[i][1], (s - ARM_RADIUS[i - 1][0]) / (ARM_RADIUS[i][0] - ARM_RADIUS[i - 1][0]));
+const profile = (table) => (s) => {
+  if (s <= 0) return table[0][1];
+  for (let i = 1; i < table.length; i++) {
+    if (s <= table[i][0]) return lerp(table[i - 1][1], table[i][1], (s - table[i - 1][0]) / (table[i][0] - table[i - 1][0]));
   }
-  return ARM_RADIUS.at(-1)[1];
+  return table.at(-1)[1];
 };
+const armRadius = profile(ARM_RADIUS);
+// Bare arm under a sleeveless top: a smooth deltoid-to-forearm taper that hides the baked sleeve.
+const bareArmRadius = profile([[0, 0.05], [0.12, 0.058], [0.25, 0.056], [0.33, 0.052], [0.38, 0.048], [0.5, 0.036], [0.6, 0.034], [0.75, 0.031], [1, 0.026]]);
 const _d = new THREE.Vector3();
-function armTube(c, v, f, extra) {
+// Distance from the arm centre line (upper arm, then forearm).
+function armDist(f, p) {
+  const L1 = f.elbow.distanceTo(f.origin);
+  let t = _d.copy(p).sub(f.origin).dot(f.upper), base = f.origin, axis = f.upper;
+  if (t >= L1) { base = f.elbow; axis = f.axis; t = _d.copy(p).sub(f.elbow).dot(f.axis); }
+  return p.clone().sub(base).addScaledVector(axis, -t).length();
+}
+function armTube(c, v, f, extra, radius = armRadius, bodyExtra = extra) {
   const L1 = f.elbow.distanceTo(f.origin), L2 = f.length;
   let t = _d.copy(v.p).sub(f.origin).dot(f.upper);
   let s, base, axis;
@@ -427,10 +447,15 @@ function armTube(c, v, f, extra) {
   const dir = v.p.clone().sub(centre);
   dir.addScaledVector(axis, -dir.dot(axis));
   if (dir.lengthSq() < 1e-8) return;
+  const dist = dir.length();
   dir.normalize();
-  const w = smooth(0.03, 0.16, s);
-  const target = centre.addScaledVector(dir, armRadius(s) + extra);
-  c.p.copy(v.p).lerp(target, w);
+  // Chest verts that merely carry arm weights sit far from the arm line and keep their own surface;
+  // the armpit side of the sleeve likewise relaxes towards the skin normal instead of cutting into the ribcage shell.
+  const prox = 1 - smooth(radius(s) * 1.15, radius(s) * 1.5, dist);
+  const inner = clamp01(-dir.x * Math.sign(f.origin.x) * 1.4);
+  const w = prox * smooth(0.03, 0.16, s) * (1 - inner * (1 - smooth(0.2, 0.34, s)));
+  const target = centre.addScaledVector(dir, radius(s) + extra);
+  c.p.copy(v.p).addScaledVector(v.n, bodyExtra).lerp(target, w);
   c.n.lerp(dir, w).normalize();
 }
 
@@ -444,7 +469,7 @@ const TOPS = {
   tee: { sleeve: 'short', len: 0.15, hem: 0.69, neck: 'crew', dip: 0.028, off: 0.011, hemOff: 0.0175, neckOff: 0.007, cuffOff: 0.009,
     hemBand: 0.015, neckBand: 0.016, cuffBand: 0.024, hemRole: R.main, neckRole: R.trim, cuffRole: R.alt, fine: 0.0065,
     paint: ({ ctx, look }) => [
-      { f: (v) => Math.min(Math.abs(v.p.x) - 0.145, ctx.isArm(v) ? ctx.sd(v) - 0.04 : 1), role: R.alt },
+      { f: (v) => Math.min(ctx.sleeveX(v), ctx.isArm(v) ? ctx.sd(v) - 0.04 : 1), role: R.alt },
       ...numberRules(numberFor(look), -0.052, 0.955, 0.07, 1, R.ink),
     ] },
   striped: { sleeve: 'short', len: 0.15, hem: 0.69, neck: 'crew', dip: 0.02, off: 0.011, hemOff: 0.0175, neckOff: 0.007, cuffOff: 0.009,
@@ -454,9 +479,9 @@ const TOPS = {
     hemBand: 0.02, neckBand: 0.016, cuffBand: 0.03, hemRole: R.trim, neckRole: R.trim, cuffRole: R.trim, fine: 0.0065,
     paint: ({ look, ctx }) => [
       { f: (v) => Math.min(Math.abs(v.p.x) - 0.095, 0.145 - Math.abs(v.p.x), v.p.y - 0.72, 1.0 - v.p.y), role: R.alt },
-      { f: (v) => Math.min(Math.abs(v.p.x) - 0.145, ctx.isArm(v) ? ctx.sd(v) - 0.044 : 1), role: R.light },
-      ...numberRules(numberFor(look), 0, 0.885, 0.2, 1, R.trim),
-      ...numberRules(numberFor(look), 0, 0.9, 0.16, -1, R.trim),
+      { f: (v) => Math.min(ctx.sleeveX(v), ctx.isArm(v) ? ctx.sd(v) - 0.044 : 1), role: R.light },
+      ...numberRules(numberFor(look), 0, 0.885, 0.125, 1, R.trim),
+      ...numberRules(numberFor(look), 0, 0.89, 0.17, -1, R.trim),
     ] },
   sweater: { sleeve: 'long', wrist: 0.9, hem: 0.69, neck: 'crew', dip: 0.015, off: 0.015, hemOff: 0.0175, neckOff: 0.011, cuffOff: 0.01,
     hemBand: 0.04, neckBand: 0.03, cuffBand: 0.04, hemRole: R.alt + RIB, neckRole: R.alt + RIB, cuffRole: R.alt + RIB,
@@ -485,14 +510,14 @@ const TOPS = {
       { f: (v) => (ctx.isTorso(v) ? band(0.742, 0.754, (u) => u.p.y)(v) : -1), role: R.light },
       { f: (v) => (ctx.isArm(v) && ctx.sd(v) > 0.042 && ctx.sd(v) < 0.056 ? 1 : -1), role: R.light },
       { f: rect(-0.065, 0.945, 0.07, 0.08, 1), role: R.trim },
-      { f: (v) => Math.abs(v.p.x) - 0.145, role: R.alt },
+      { f: (v) => ctx.sleeveX(v), role: R.alt },
       ...numberRules(numberFor(look).slice(-1), -0.065, 0.945, 0.05, 1, R.ink),
     ] },
   crop: { sleeve: 'short', len: 0.14, hem: 0.86, neck: 'crew', dip: 0.02, off: 0.008, hemOff: 0.007, neckOff: 0.006, cuffOff: 0.007,
-    hemBand: 0.022, neckBand: 0.016, cuffBand: 0.022, hemRole: R.trim + RIB, neckRole: R.trim, cuffRole: R.trim, belly: true,
+    hemBand: 0.022, neckBand: 0.016, cuffBand: 0.022, hemRole: R.trim + RIB, neckRole: R.trim, cuffRole: R.trim, belly: true, fine: 0.0065,
     paint: ({ ctx }) => [
       { f: (v) => (ctx.isTorso(v) ? band(0.9, 0.915, (u) => u.p.y)(v) : -1), role: R.light },
-      { f: (v) => Math.min(Math.abs(v.p.x) - 0.145, ctx.isArm(v) ? ctx.sd(v) - 0.032 : 1), role: R.alt },
+      { f: (v) => Math.min(ctx.sleeveX(v), ctx.isArm(v) ? ctx.sd(v) - 0.032 : 1), role: R.alt },
     ] },
 };
 
@@ -515,11 +540,25 @@ function topPieces(info, style, look) {
     return 1.07 - S.dip * front;
   };
   const neckRadial = (v) => Math.hypot(v.p.x, v.p.z + 0.05);
-  const ctx = { isTorso, isArm, sd, up, frames };
+  // Sleeve colour applies to arm vertices only, never torso bulges.
+  const sleeveX = (v) => (isArm(v) ? Math.abs(v.p.x) - 0.145 : -1);
+  const ctx = { isTorso, isArm, sd, up, frames, sleeveX };
   let src = regionTris(info, upperTag);
   src = subdivide(src, S.fine ?? 0.013);
+  // Chest vertices that only carry arm weights belong to the torso; keeping them arm-tagged tears ragged cuts through the chest.
+  const chest = new Map();
+  src = src.map((t) => {
+    const out = t.map((v) => {
+      if (!isArm(v) || armDist(frames[v.tag], v.p) < 0.09) return v;
+      const k = `${v.p.x},${v.p.y},${v.p.z}`;
+      if (!chest.has(k)) chest.set(k, { ...v, tag: 'torso' });
+      return chest.get(k);
+    });
+    out.role = t.role;
+    return out;
+  });
   const fns = [
-    (v) => (isTorso(v) ? v.p.y - S.hem : 1),
+    (v) => (isTorso(v) || S.sleeve === 'short' ? v.p.y - S.hem : 1),
     (v) => (isTorso(v) ? neckCut(v) - v.p.y : 1),
     (v) => (isArm(v) ? sd(v) : 1),
   ];
@@ -527,15 +566,16 @@ function topPieces(info, style, look) {
   const split = clip(tris, (v) => (isTorso(v)
     ? Math.min(v.p.y - (S.hem + S.hemBand), Math.max(neckCut(v) - S.neckBand - v.p.y, neckRadial(v) - 0.082))
     : sd(v) - S.cuffBand));
-  const bodyOff = (v) => {
-    if (isArm(v)) return lerp(S.cuffOff, S.off * 0.78, smooth(S.cuffBand, S.cuffBand + 0.06, sd(v)));
+  const torsoOff = (v) => {
     const o = lerp(S.hemOff, S.off, smooth(S.hem + S.hemBand, S.hem + S.hemBand + 0.09, v.p.y));
     return lerp(S.neckOff, o, smooth(neckCut(v) - S.neckBand, neckCut(v) - S.neckBand - 0.05, v.p.y));
   };
-  const bandOff = (v) => 0.0015 + (isArm(v) ? S.cuffOff : v.p.y < (S.hem + 1.07) / 2 ? S.hemOff : S.neckOff);
-  const fit = (off) => (c, v) => { if (isArm(v)) armTube(c, v, frames[v.tag], off(v)); };
-  let body = finish(split.keep, (v) => (isArm(v) ? 0 : bodyOff(v)), fit(bodyOff));
-  const bands = finish(split.drop, (v) => (isArm(v) ? 0 : bandOff(v)), fit(bandOff));
+  const sleeveOff = (v) => lerp(S.cuffOff, S.off * 0.78, smooth(S.cuffBand, S.cuffBand + 0.06, sd(v)));
+  const bandTorso = (v) => 0.0015 + (v.p.y < (S.hem + 1.07) / 2 ? S.hemOff : S.neckOff);
+  // Arm-weighted chest verts share the torso's offset so the two surfaces never cross at the armhole.
+  const fit = (sleeve, torso) => (c, v) => { if (isArm(v)) armTube(c, v, frames[v.tag], sleeve(v), armRadius, torso(v)); };
+  let body = finish(split.keep, (v) => (isArm(v) ? 0 : torsoOff(v)), fit(sleeveOff, torsoOff));
+  const bands = finish(split.drop, (v) => (isArm(v) ? 0 : bandTorso(v)), fit((v) => 0.0015 + S.cuffOff, bandTorso));
   setRole(body, R.main);
   for (const t of bands) {
     t.role = isArm(t[0]) ? S.cuffRole : t[0].p.y < (S.hem + 1.07) / 2 ? S.hemRole : S.neckRole;
@@ -551,8 +591,8 @@ function topPieces(info, style, look) {
   const torso = [...body, ...bands].filter((t) => isTorso(t[0]));
   if (S.belly) {
     const skin = clipAll(regionTris(info, upperTag).filter((t) => t.every((v) => isTorso(v) && v.p.y > 0.66)),
-      [(v) => 0.88 - v.p.y, (v) => v.p.y - 0.68]);
-    const fin = finish(skin.tris, (v) => lerp(0.006, 0.008, smooth(0.7, 0.86, v.p.y)));
+      [(v) => S.hem + 0.004 - v.p.y, (v) => v.p.y - 0.68]);
+    const fin = finish(skin.tris, (v) => lerp(0.005, 0.006, smooth(0.7, 0.86, v.p.y)));
     pieces.push(...setRole(fin, R.skin), ...rim(fin, skin.cuts, 0.006, R.skin));
   }
   if (S.pocket) {
@@ -593,27 +633,31 @@ function topPieces(info, style, look) {
 function tankPieces(info) {
   const frames = { Left: armFrame(info, 'Left'), Right: armFrame(info, 'Right') };
   const pieces = [];
-  const sleeve = (v) => (v.tag === 'torso' ? 1 : 0.2 - v.p.clone().sub(frames[v.tag].origin).dot(frames[v.tag].upper));
+  const sleeve = (v) => (v.tag === 'torso' ? 1 : 0.25 - v.p.clone().sub(frames[v.tag].origin).dot(frames[v.tag].upper));
   const covered = regionTris(info, upperTag).filter((t) => t.every((v) => v.tag !== 'torso' || v.p.y > 0.85));
   const neckDist = (v) => Math.hypot(v.p.x, v.p.z + 0.05) - 0.053;
   const skin = clipAll(covered, [(v) => (v.tag === 'torso' ? v.p.y - 0.88 : 1), neckDist, sleeve]);
-  const skinFin = finish(skin.tris, (v) => (v.tag === 'torso' ? 0.006 : 0.006 * smooth(0.0, 0.1, sleeve(v)) + 0.0015));
+  const skinExtra = (v) => 0.0012 + 0.0045 * smooth(0, 0.1, sleeve(v));
+  const skinFin = finish(skin.tris, (v) => (v.tag === 'torso' ? 0.006 : 0),
+    (c, v) => { if (v.tag !== 'torso') armTube(c, v, frames[v.tag], skinExtra(v), bareArmRadius); });
   setRole(skinFin, R.skin);
   pieces.push(...skinFin, ...rim(skinFin, skin.cuts, 0.006, R.skin));
+  // Armhole follows a smooth curve rather than the noisy arm skin weights.
+  const armhole = (v) => lerp(0.14, 0.098, smooth(0.86, 1.03, v.p.y)) + 0.25 * smooth(0.87, 0.8, v.p.y) - Math.abs(v.p.x);
   const neckline = (v) => {
     const x = Math.abs(v.p.x);
     return v.p.z > -0.03 ? 0.955 + 0.14 * Math.min(1, x / 0.07) ** 2 : 1.01 + 0.08 * smooth(0.02, 0.06, x);
   };
   const torso = regionTris(info, (v) => (upperTag(v) ? 'torso' : null));
   const bodyFns = [
-    (v) => 0.45 - v.aw, (v) => v.p.y - 0.72, neckDist,
+    (v) => Math.min(armhole(v), 0.8 - v.aw), (v) => v.p.y - 0.72, neckDist,
     (v) => Math.min(neckline(v) - v.p.y, Math.max(0.97 - v.p.y, 0.09 - Math.abs(v.p.x))),
   ];
-  const body = clipAll(subdivide(torso.filter((t) => t.every((v) => v.p.y > 0.66)), 0.012), bodyFns);
+  const body = clipAll(subdivide(torso.filter((t) => t.every((v) => v.p.y > 0.66)), 0.008), bodyFns);
   const fin = finish(body.tris, (v) => lerp(0.008, 0.013, smooth(0.72, 0.85, v.p.y)));
   setRole(fin, R.main);
   const painted = paint(fin, [
-    { f: (v) => 0.4 - v.aw < 0 ? -1 : (v.aw - 0.3), role: R.trim },
+    { f: (v) => Math.min(0.014 - armhole(v), v.p.y - 0.83), role: R.trim },
     { f: band(0.72, 0.745, (v) => v.p.y), role: R.trim },
     { f: (v) => 0.016 - Math.max(0, neckline(v) - v.p.y) * 0 - (neckline(v) - v.p.y), role: R.trim },
     { f: band(0.8, 0.8 + 0.012, (v) => v.p.y), role: R.light },

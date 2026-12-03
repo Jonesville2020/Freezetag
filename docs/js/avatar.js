@@ -5,7 +5,7 @@ import { Character, normalizeAppearance } from './character.js?v=avatar7';
 import { setTints } from './outfit.js?v=avatar7';
 import { applyColors } from './avatar-color.js?v=avatar7';
 import { buildHair } from './avatar-hair.js?v=hair6';
-import { buildTop, buildBottom } from './avatar-clothes.js?v=avatar7';
+import { buildTop, buildBottom } from './avatar-clothes.js?v=avatar8';
 import { buildAccessory } from './avatar-accessories.js?v=avatar7';
 import { TraversalPose } from './traversal-pose.js?v=trav1';
 
