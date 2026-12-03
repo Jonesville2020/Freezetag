@@ -189,6 +189,7 @@ test('A* climbs the ramp to the deck and vaults low props', () => {
 
 test('layouts without platforms keep y at 0', () => {
   for (const name of Object.keys(LAYOUTS)) {
+    if (LAYOUTS[name].platforms?.length) continue;
     const w = new World(LAYOUTS[name]);
     const p = w.randomOpenPoint();
     const e = spawn(w, p.x, p.z);

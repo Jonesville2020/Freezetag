@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LAYOUTS } from '../docs/js/maps.js';
-import { PROP_TYPES, buildProp } from '../docs/js/props.js';
+import { PROP_TYPES, buildProp } from '../docs/js/props.js?v=render3';
 
 const HALF = 32;
 const rectOf = (x, z, w, d) => ({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
@@ -39,9 +39,9 @@ function floodFill(L, extraBlocked = []) {
   return { open, seen, total, reached: seen.reduce((a, b) => a + b, 0), N };
 }
 
-test('five maps with unique names', () => {
-  assert.equal(LAYOUTS.length, 5);
-  assert.equal(new Set(LAYOUTS.map((l) => l.name)).size, 5);
+test('six maps with unique names', () => {
+  assert.equal(LAYOUTS.length, 6);
+  assert.equal(new Set(LAYOUTS.map((l) => l.name)).size, 6);
   for (const n of ['Street Circuit', 'Metro Plaza', 'Warehouse Run']) assert.ok(LAYOUTS.some((l) => l.name === n));
 });
 
@@ -72,8 +72,9 @@ for (const L of LAYOUTS) {
 
   test(`${L.name}: content budget and variety`, () => {
     const solids = L.props.filter((p) => !p.soft);
-    assert.ok(solids.length <= 70, `solids ${solids.length}`);
-    assert.ok(L.props.length <= 85, `props ${L.props.length}`);
+    const big = L.name === 'Playground Park'; // dense themed park gets a larger prop budget
+    assert.ok(solids.length <= (big ? 100 : 70), `solids ${solids.length}`);
+    assert.ok(L.props.length <= (big ? 120 : 85), `props ${L.props.length}`);
     const hides = L.props.filter((p) => p.soft || (p.sight !== false && p.h >= 1.5)).length + L.walls.length;
     assert.ok(hides >= 6, `hide spots ${hides}`);
     const low = solids.filter((p) => p.h <= 1.0).length;
@@ -137,3 +138,14 @@ for (const L of LAYOUTS) {
     }
   });
 }
+
+test('Playground Park has themed areas, stair-reached decks and vaultable props', () => {
+  const L = LAYOUTS.find((l) => l.name === 'Playground Park');
+  assert.equal(L.theme, 'park');
+  const types = new Set(L.props.map((p) => p.type));
+  for (const t of ['parkFountain', 'parkSwings', 'parkMonkey', 'parkPicnic', 'parkRock', 'parkHedge', 'parkHoop', 'stoneStep']) assert.ok(types.has(t), t);
+  assert.ok(L.platforms.some((p) => p.kind === 'stairs'), 'stairs');
+  assert.ok(L.platforms.some((p) => p.kind === 'floor' && p.top >= 1.5), 'raised deck');
+  assert.ok(L.props.filter((p) => p.traverse === 'vault').length >= 5, 'vaultable props');
+  assert.ok(L.props.some((p) => p.under >= 0.9), 'slide-under prop');
+});

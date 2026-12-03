@@ -1,6 +1,8 @@
 // Arena layouts. See the schema notes in docs/js/world.js and prop builders in docs/js/props.js.
 // Rectangles are centred: [x, z, width, depth] in metres; the arena spans -32..32 on both axes.
-import { PROP_TYPES } from './props.js?v=render2';
+import { PROP_TYPES } from './props.js?v=render3';
+import './park-props.js?v=park1';
+import { arena } from './arena-layout.js?v=arena1';
 
 // Prop helper: fills size/height/hints from PROP_TYPES. `rot` (0/90/180/270) is visual and swaps the default footprint.
 function P(type, x, z, o = {}) {
@@ -177,45 +179,123 @@ const warehouse = layout({
   ],
 });
 
+// Playground Park: a city park built around a central plaza. Plaza + fountain court on the north axis, playground (NW),
+// picnic & BBQ lawn (NE), pond with arched bridge (SE), hedge garden (SW), skate/basketball court (W), rock hill and grove (E).
+const smooth = (pts, o = {}) => decor('parkPath', 0, 0, { pts, smooth: true, width: 2.4, ...o });
+const wood = 0xd9a066, woodSide = 0xb07a48, grassTop = 0x93d17a, earth = 0x9a7b5a, concrete = 0xbdb8aa;
 const park = layout({
   name: 'Playground Park',
   floor: 0x7cbf6a, line: 0xf7f3c6, wall: 0xd8b98f, trim: 0x8b6a4a, theme: 'park',
-  walls: [
-    [28, -27, 8, 5], [-28, 28, 7, 4],
+  platformTop: wood, platformSide: woodSide,
+  walls: [],
+  platforms: [
+    // slide: tower + stairs + ramp-chute you can run up and slide down
+    { x: -27, z: -27, w: 2, d: 2, top: 1.6, kind: 'floor', color: 0xf2c14e, sideColor: 0xe8665c },
+    { x: -27, z: -24.8, w: 1.4, d: 2.4, kind: 'stairs', dir: '-z', from: 0, to: 1.6, color: wood, sideColor: woodSide },
+    { x: -23.8, z: -27, w: 4.4, d: 1.2, kind: 'ramp', dir: '-x', from: 0, to: 1.6, color: 0xc9d6e4, sideColor: 0x9fb4cc },
+    // play fort: raised deck (slide beneath it), stairs, crate step on the west side
+    { x: -15, z: -19.5, w: 3.2, d: 3.2, top: 1.6, bottom: 0.95, kind: 'floor', color: wood, sideColor: 0x4f9bd9 },
+    { x: -15, z: -16.7, w: 1.4, d: 2.4, kind: 'stairs', dir: '-z', from: 0, to: 1.6, color: wood, sideColor: woodSide },
+    // arched bridge over the pond
+    { x: 11.75, z: 20, w: 3.5, d: 2.2, kind: 'ramp', dir: '+x', from: 0, to: 1, color: wood, sideColor: woodSide },
+    { x: 19.5, z: 20, w: 12, d: 2.2, top: 1, bottom: 0.7, kind: 'floor', color: wood, sideColor: woodSide },
+    { x: 27.25, z: 20, w: 3.5, d: 2.2, kind: 'ramp', dir: '-x', from: 0, to: 1, color: wood, sideColor: woodSide },
+    // rock hill overlook: lawn terrace with a ramp and stairs
+    { x: 25, z: -4, w: 5, d: 5, top: 1.2, kind: 'floor', color: grassTop, sideColor: earth },
+    { x: 20.1, z: -4, w: 4.8, d: 3.2, kind: 'ramp', dir: '+x', from: 0, to: 1.2, color: grassTop, sideColor: earth },
+    { x: 25, z: -0.3, w: 1.6, d: 2.4, kind: 'stairs', dir: '-z', from: 0, to: 1.2, color: grassTop, sideColor: earth },
+    // skate court: quarter-pipe and fun box
+    { x: -18.6, z: -5, w: 3.2, d: 4, kind: 'ramp', dir: '+x', from: 0, to: 1.2, color: concrete, sideColor: 0x8d897c },
+    { x: -24.5, z: -5, w: 2.4, d: 1.4, top: 0.45, kind: 'floor', color: concrete, sideColor: 0x8d897c },
   ],
   props: [
+    // central plaza: benches ring the open spawn medallion, flower beds in the corners
+    ...[[3.6, -6.9, 0], [-3.6, -6.9, 0], [3.6, 6.9, 0], [-3.6, 6.9, 0], [6.9, 3.6, 90], [6.9, -3.6, 90], [-6.9, 3.6, 90], [-6.9, -3.6, 90]].map(([x, z, rot]) => P('bench', x, z, { rot })),
+    P('flowerBed', 5.2, 5.2, { w: 1.6, d: 1.6 }), P('flowerBed', -5.2, 5.2, { w: 1.6, d: 1.6 }), P('flowerBed', 5.2, -5.2, { w: 1.6, d: 1.6 }), P('flowerBed', -5.2, -5.2, { w: 1.6, d: 1.6 }),
+    // fountain court (north): fountain with a bench ring, lamps
+    P('parkFountain', 0, -15),
+    P('bench', 4.6, -15, { rot: 90 }), P('bench', -4.6, -15, { rot: 90 }), P('bench', 2.4, -19.2), P('bench', -2.4, -19.2), P('bench', 2.4, -10.8), P('bench', -2.4, -10.8),
+    P('parkLamp', 7.4, -19.5), P('parkLamp', -7.4, -19.5), P('parkLamp', 3.4, -27.5), P('parkLamp', -3.4, -27.5),
+    P('parkTree', 7.8, -26, { kind: 'oak' }), P('parkTree', -7.8, -26, { kind: 'oak' }), P('parkBush', 4.5, -24), P('parkBush', -4.5, -24),
     // playground (north-west)
-    P('slide', -24, -22, { rot: 90 }), P('swingSet', -14, -26), P('monkeyBars', -25, -12), P('merryGoRound', -17, -17),
-    P('seesaw', -12, -12), P('tunnel', -27, -4), P('jungleGym', -9, -21), P('trampoline', -20, -6.5, { w: 2.6, d: 2.6 }),
-    P('bench', -9.5, -16, { rot: 90 }), P('bin', -7, -26),
-    // picnic area (north-east)
-    P('picnicTable', 14, -22), P('picnicTable', 22, -16), P('picnicTable', 12, -12), P('bin', 17.5, -16), P('tree', 8, -26), P('tree', 18, -28),
-    P('hayBale', 27, -13), P('hayBale', 27, -11.8, { w: 1.4, d: 0.9 }), P('hayBale', 25.5, -12.4, { w: 0.9, d: 1.4, rot: 90 }),
-    // hedge garden (south-west)
-    P('hedge', -12, 8, { w: 7, d: 1.2 }), P('hedge', -17, 12.5, { w: 1.2, d: 6 }), P('hedge', -12, 17, { w: 7, d: 1.2 }), P('hedge', -22, 9, { w: 1.2, d: 4 }),
-    P('bush', -9, 13), P('statue', -12, 12.5, { w: 1.2, d: 1.2, h: 2.2 }), P('planter', -4.5, 12), P('hedge', -3.5, 22, { w: 1.2, d: 6 }),
-    // south & east
-    P('tree', -22, 23), P('tree', 5, 26), P('bush', 10, 20), P('bush', 12.5, 22), P('bush', 24, 20), P('tallGrass', 18, 12), P('tallGrass', 24, 4),
-    P('tallGrass', -22, 28, { w: 3, d: 2 }), P('tallGrass', 6, -5.5, { w: 2.4, d: 2 }), P('bench', 10, 14, { rot: 0 }), P('bench', 24, 10),
-    P('lowWall', 8, 8, { w: 4, d: 0.5 }), P('lowWall', 8, 4.5, { w: 0.5, d: 3 }), P('crate', 28, 25), P('crate', 28, 23.8, { h: 0.8 }),
-    P('barrier', 17, 28), P('fence', 12, 29, { w: 4 }), P('fence', 24, 29, { w: 4 }), P('hydrant', 31, 5),
-    P('tyres', 27, 20), P('tyres', 27, 21.2, { h: 0.6 }), P('bin', 28, 5),
-    P('lampPost', 0, -18), P('lampPost', 0, 18), P('lampPost', -18, 0), P('lampPost', 18, 0),
-    P('mailbox', 30, -4), P('bush', -30, 17), P('bush', 30, -22),
+    P('parkMonkey', -22.5, -22), P('parkSwings', -15, -27.5), P('parkSeesaw', -24, -17),
+    P('springRider', -28.5, -20.5), P('springRider', -26.2, -20.5), P('parkTunnel', -11.5, -23.5, { under: 0.9 }),
+    P('crate', -17.3, -19.5), P('bench', -20.5, -12.3), P('parkBin', -10.5, -12.2),
+    // picnic & BBQ lawn (north-east)
+    P('parkPicnic', 13.5, -26), P('parkPicnic', 24.5, -26.5, { rot: 90 }), P('parkPicnic', 25, -18), P('parkLongTable', 15, -16, { under: 0.9 }),
+    P('bbqGrill', 18.5, -23.5), P('bbqGrill', 21.2, -23.5), P('parkBin', 22.5, -21), P('parkBin', 12, -22),
+    P('parkTree', 10, -29.5, { kind: 'oak' }), P('parkTree', 29, -29, { kind: 'blossom' }), P('parkTree', 11.5, -13.5, { kind: 'oak' }), P('parkTree', 29.5, -14.5, { kind: 'birch' }),
+    P('parkHedge', 28.4, -18.6, { w: 1.2, d: 4.5 }), P('parkBush', 16, -29),
+    // pond (south-east): stepping stones, reeds, benches, willow
+    ...[[15.8, 22.6], [18.3, 23.2], [20.8, 23.5], [23.3, 23]].map(([x, z]) => P('stoneStep', x, z)),
+    P('reeds', 13.8, 16.4), P('reeds', 25.6, 24.4), P('reeds', 13.6, 24.2, { w: 1.4 }),
+    P('bench', 12.5, 13.2), P('bench', 26, 13.2), P('parkTree', 12.2, 27.2, { kind: 'willow' }), P('parkLamp', 10, 14.5), P('parkLamp', 29, 14.5),
+    P('parkBin', 28, 26), P('parkBush', 29.5, 28.8),
+    // hedge garden (south-west): maze-ish hedge pocket, statue and rose beds
+    P('parkHedge', -27.5, 19, { w: 5, d: 1.2 }), P('parkHedge', -22.8, 19, { w: 2.6, d: 1.2 }), P('parkHedge', -30, 24, { w: 1.2, d: 10 }),
+    P('parkHedge', -21, 22.2, { w: 1.2, d: 5.4 }), P('parkHedge', -25.5, 28.5, { w: 8, d: 1.2 }), P('parkHedge', -26, 23.5, { w: 4.2, d: 1.2 }), P('parkHedge', -24, 26, { w: 1.2, d: 3 }),
+    P('parkStatue', -13, 17), P('flowerBed', -17.4, 17, { rot: 90 }), P('flowerBed', -8.6, 17, { rot: 90 }), P('flowerBed', -13, 12.6), P('flowerBed', -13, 21.4),
+    P('topiary', -9.5, 12.5), P('topiary', -9.5, 25.5), P('bench', -17.5, 26.5), P('parkTree', -12, 29, { kind: 'blossom' }), P('parkTree', -16.5, 30, { kind: 'blossom' }),
+    P('parkLamp', -20, 14), P('parkBin', -7.6, 13.4),
+    // skate / basketball court (west)
+    P('parkHoop', -29.2, -5, { rot: 90 }),
+    P('parkWall', -28.5, -10), P('parkWall', -22, -10), P('parkWall', -17, -10),
+    P('parkWall', -28.5, -0.5), P('parkWall', -23, -0.5), P('parkWall', -15.5, -4.5, { rot: 90 }),
+    P('bench', -20.5, 1.6), P('parkBin', -12, -8.6),
+    // rock hill and grove (east)
+    P('parkRock', 22.2, -8.3, { w: 2.4, d: 1.8, h: 1.2 }), P('parkRock', 25, -8.4, { w: 2.2, d: 1.7, h: 1.6 }), P('parkRock', 27.8, -7.2, { w: 2, d: 2.2, h: 1.8 }),
+    P('parkRock', 28.6, -3.6, { w: 1.8, d: 2, h: 1.4 }), P('parkRock', 28.4, -0.2, { w: 1.6, d: 1.4, h: 1.2 }),
+    P('parkTree', 26.7, -5.7, { kind: 'oak', y: 1.2 }),
+    P('parkTree', 15.5, -7.5, { kind: 'pine' }), P('parkTree', 14, -3, { kind: 'oak' }), P('parkTree', 16.2, 0, { kind: 'birch' }),
+    // south centre grove and gates
+    P('parkTree', -4, 22, { kind: 'oak' }), P('parkTree', 4.5, 19.5, { kind: 'pine' }), P('parkTree', 7, 26.5, { kind: 'birch' }), P('parkTree', -6.5, 28, { kind: 'pine' }),
+    P('parkBush', 2.8, 27), P('parkBush', 6.5, 12), P('parkHedge', 5.5, 15.5, { w: 1.2, d: 4 }), P('parkHedge', -5.5, 10.5, { w: 4, d: 1.2 }),
+    P('parkLamp', -3.2, 24.5), P('parkLamp', 3.2, 24.5), P('parkMailbox', 3.8, 29.4), P('parkMailbox', 29.6, 8.4), P('parkLamp', 12, -1.5), P('parkLamp', -12.5, 3.5),
+    P('parkBin', 8, 8.8), P('parkBin', -8.4, -8.8),
   ],
   zones: [
-    ['mud', -3, 17, 4, 3], ['mud', 17, 18, 4.5, 3], ['sand', -20, -25, 5, 3.4], ['sand', -17, -2, 4, 3], ['leaves', 12, -18, 5, 4], ['puddle', 4, -14, 3.6, 2.6],
-    ['puddle', -4, 6, 3.2, 2.2],
+    ['sand', -27, -14, 4.6, 3.6, 0.55], ['puddle', 19.5, 20, 8.4, 5.2, 0.5], ['leaves', 28, -22.5, 4, 3.4, 0.65], ['mud', 9, 12, 3.4, 2.6, 0.6], ['leaves', -12, 26.5, 4, 3, 0.65],
   ],
   decor: [
-    decor('sandbox', -20, -3, { w: 5, d: 4 }), decor('flowers', -4.5, 13, { w: 3, d: 1 }),
-    decor('flowers', -12, 10.5, { w: 3, d: 1 }), decor('flowers', 24, 22.5, { w: 3, d: 1 }), decor('flowers', 8, 8.8, { w: 3, d: 0.8 }),
-    decor('pavers', 0, 0, { w: 8, d: 8, colour: 0xd9d4b0, cell: 2 }), decor('pavers', 0, -9, { w: 2.4, d: 12, colour: 0xd9d4b0, cell: 2 }),
-    decor('pavers', 9, 0, { w: 12, d: 2.4, colour: 0xd9d4b0, cell: 2 }), decor('bunting', 13, -27, { w: 10, d: 0.2, h: 3 }),
-    decor('tree', -34, -20, { h: 4.4 }), decor('tree', -34, 10, { h: 4 }), decor('tree', 34, 14, { h: 4.4 }), decor('tree', 34, -8, { h: 4 }),
+    // ground cover and paths first, then structure dressing
+    decor('groundPatch', -20, -21.5, { w: 21, d: 19, colour: 0xc9785c }),
+    decor('groundPatch', 19.5, -22, { w: 19, d: 13, colour: 0x8fd070, edge: 0x76b95a, style: 'ellipse' }),
+    decor('groundPatch', -23, -5, { w: 14, d: 9.6, colour: 0x4a8f8a, style: 'court' }),
+    decor('groundPatch', -13, 17, { w: 12, d: 12, colour: 0xe6dcb6, edge: 0xcfc49a, style: 'ellipse' }),
+    decor('groundPatch', -25.5, 24, { w: 10, d: 10.6, colour: 0xa9d98a, edge: 0x8fc472 }),
+    decor('groundPatch', 0, -15, { w: 13, d: 13, colour: 0xe6ddb8, edge: 0xcfc49a, style: 'ellipse' }),
+    decor('plazaStar', 0, 0, { w: 16, d: 16 }),
+    decor('parkPath', 0, 0, { pts: [[0, -21], [0, -31]], width: 2.6 }),
+    decor('parkPath', 0, 0, { pts: Array.from({ length: 24 }, (_, i) => [Math.sin((i / 24) * Math.PI * 2) * 6, -15 - Math.cos((i / 24) * Math.PI * 2) * 6]), closed: true, width: 2.2 }),
+    decor('parkPath', 0, 0, { pts: [[0, -8.2], [0, -9.4]], width: 2.6 }),
+    smooth([[0, 8.2], [1.2, 15], [-1, 23], [0, 31]], { width: 2.6 }),
+    smooth([[-8.2, 0], [-13, 2], [-19, 4.5], [-25, 4.8], [-31, 3]], { width: 2.6 }),
+    smooth([[8.2, 0], [14, 2], [20, 5], [26, 5], [31, 3.5]], { width: 2.6 }),
+    smooth([[-5.9, -15], [-11, -14.6], [-17, -14.3], [-21, -14.5]]),
+    smooth([[5.9, -15], [11, -17], [16, -20.2], [22, -21.8], [27, -19]]),
+    smooth([[1.2, 16], [6, 17.5], [10, 19.2], [10.5, 20]]),
+    smooth([[29, 20], [29.5, 14], [27, 8], [26, 5.2]]),
+    smooth([[-0.6, 17], [-5, 16.5], [-9, 17]], { width: 2 }),
+    smooth([[-14, 2.6], [-14.5, 8], [-13.5, 13.5]], { width: 2 }),
+    smooth([[20.5, 5], [22.5, 2.5], [24.8, 1]], { width: 1.8 }),
+    decor('parkPath', 0, 0, { pts: Array.from({ length: 16 }, (_, i) => [-13 + Math.sin((i / 16) * Math.PI * 2) * 3.2, 17 - Math.cos((i / 16) * Math.PI * 2) * 3.2]), closed: true, width: 1.6, colour: 0xcfc49a }),
+    decor('groundPatch', 19, -29, { w: 2.6, d: 2, colour: 0xe8665c, edge: 0xc9503f, style: 'check' }),
+    decor('groundPatch', 13, -20.5, { w: 2.2, d: 2, colour: 0x4f9bd9, edge: 0x3b82bd, style: 'check' }),
+    decor('pondDecor', 19.5, 20, { w: 12, d: 9 }),
+    decor('bridgeDecor', 19.5, 20, { w: 19, d: 2.2, rise: 1, ramp: 3.5, deck: 12 }),
+    decor('fortDecor', -15, -19.5, { w: 3.2, d: 3.2, top: 1.6, open: ['+z', '-x'] }),
+    decor('slideDecor', -27, -27, { w: 2, d: 2, top: 1.6, dir: '+x', len: 4.4 }),
+    decor('quarterPipeDecor', -18.6, -5, { w: 3.2, d: 4, top: 1.2, dir: '+x' }),
+    decor('sandbox', -27, -14, { w: 5, d: 4 }),
+    decor('flowers', -13, 9.8, { w: 3, d: 0.8 }), decor('flowers', 8, 7, { w: 3, d: 0.8 }), decor('flowers', 29.5, 11.5, { w: 3, d: 1 }),
+    decor('roseArch', -8.6, 20.5, { rot: 90 }), decor('bunting', 19.5, -30.4, { w: 10, d: 0.2, h: 3 }),
+    decor('parkFence', 0, 0, { segs: [[-31.7, -31.7, -2.8, -31.7], [2.8, -31.7, 31.7, -31.7], [31.7, -31.7, 31.7, 1], [31.7, 6, 31.7, 31.7], [31.7, 31.7, 2.8, 31.7], [-2.8, 31.7, -31.7, 31.7], [-31.7, 31.7, -31.7, 5.5], [-31.7, 0.5, -31.7, -31.7]] }),
+    decor('gateArch', 0, -31.2, { w: 5, d: 0.6 }), decor('gateArch', 0, 31.2, { w: 5, d: 0.6 }), decor('gateArch', 31.2, 3.5, { w: 5, d: 0.6, rot: 90 }),
     decor('building', -40, 0, { w: 8, d: 20, h: 7, colour: 0xe6b98f }), decor('building', 40, 2, { w: 8, d: 20, h: 7, colour: 0xc9d6a8 }),
   ],
 });
+// The pond has its own water decor, so the generic puddle decal for its slow zone is dropped.
+park.decor = park.decor.filter((d) => !(d.type === 'puddlePatch' && d.x === 19.5 && d.z === 20));
 
 const harbor = layout({
   name: 'Harbor Docks',
@@ -256,4 +336,4 @@ const harbor = layout({
   ],
 });
 
-export const LAYOUTS = [street, metro, warehouse, park, harbor];
+export const LAYOUTS = [street, metro, warehouse, park, harbor, arena];

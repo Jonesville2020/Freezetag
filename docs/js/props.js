@@ -73,6 +73,10 @@ export const PROP_TYPES = {
   crane: { w: 6, d: 3, h: 12, cls: 'decor', decor: true },
 };
 
+// Extra prop families (park-props.js, ...) register their types and builders here.
+const EXTRA = {};
+export function registerProps(types, builders) { Object.assign(PROP_TYPES, types); Object.assign(EXTRA, builders); }
+
 const geoCache = new Map();
 const cached = (key, make) => {
   let g = geoCache.get(key);
@@ -137,6 +141,7 @@ class Builder {
     this.pal = pal;
     this.prop = prop;
     this.v = Math.floor(hash(prop.x ?? 0, prop.z ?? 0) * 1000);
+    this.anims = []; // per-frame callbacks fn(t seconds), surfaced as group.userData.animate
   }
 
   rnd(n) { return hash(this.prop.x ?? 0, this.prop.z ?? 0, n + 1); }
@@ -957,10 +962,13 @@ export function buildProp(prop, layout) {
   const swap = rot === 90 || rot === 270;
   const w = prop.w ?? def.w, d = prop.d ?? def.d, h = prop.h ?? def.h;
   const b = new Builder(PAL[layout?.theme] ?? PAL.street, prop);
-  (B[prop.type] ?? D[prop.type])(b, swap ? d : w, swap ? w : d, h);
+  (B[prop.type] ?? D[prop.type] ?? EXTRA[prop.type])(b, swap ? d : w, swap ? w : d, h);
   b.g.rotation.y = (rot * Math.PI) / 180;
   group.add(b.g);
   if (!def.decor) separateCoplanar(group);
   group.userData.propType = prop.type;
+  if (b.anims.length) group.userData.animate = (t) => { for (const fn of b.anims) fn(t); };
   return group;
 }
+
+export { Builder, GEO, tint, lerpHex, hash, flat };

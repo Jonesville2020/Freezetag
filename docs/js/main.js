@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { World, LAYOUTS, SIZE, HALF } from './world.js?v=trav2';
+import { World, LAYOUTS, SIZE, HALF } from './world.js?v=arena1';
 import { Character, RUNNER_COLORS, SEEKER_COLOR, normalizeAppearance } from './character.js?v=avatar5';
 import { Avatar, loadAvatar } from './avatar.js?v=trav1';
 import { CharacterStudio } from './studio.js?v=avatar5';
@@ -104,7 +104,8 @@ function pickGround(p, sx, sy) {
   return hit ? game.world.snapOpen(hit.x, hit.z) : null;
 }
 
-scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x3a3348, 1.1));
+const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x3a3348, 1.1);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
 sun.position.set(26, 42, 18);
 sun.castShadow = true;
@@ -220,6 +221,11 @@ function startMatch(config, avatarAsset = null) {
   scene.fog.color.set(game.maze ? MAZE_ATMOSPHERE.color : 0x9fc3ca);
   scene.fog.near = game.maze ? MAZE_ATMOSPHERE.near : 45;
   scene.fog.far = game.maze ? MAZE_ATMOSPHERE.far : 110;
+  // Indoor hall: bright warm-white lighting, dark navy beyond the walls, no distance haze.
+  const indoor = !game.maze && game.world.layout.theme === 'arena';
+  if (indoor) { scene.background.set(0x1b2438); scene.fog.color.set(0x1b2438); scene.fog.near = 120; scene.fog.far = 260; }
+  hemi.color.set(indoor ? 0xfff6e6 : 0xcfe8ff); hemi.groundColor.set(indoor ? 0xb7a99a : 0x3a3348); hemi.intensity = indoor ? 1.5 : 1.1;
+  sun.color.set(indoor ? 0xfff2dd : 0xfff1d6); sun.intensity = indoor ? 1.9 : 2.2;
   game.entities = [];
   game.particles = [];
 
@@ -693,6 +699,16 @@ function drawMinimap(p) {
     mctx.fillStyle = zoneColors[z.type] ?? '#888'; mctx.globalAlpha = 0.22;
     mctx.fillRect((z.minX + HALF) * k, (z.minZ + HALF) * k, z.w * k, z.d * k);
   }
+  // Raised platforms: higher decks drawn brighter, ramps / stairs in warm tint, outlined so they read over the floor.
+  for (const pl of [...world.platforms].sort((q, r) => (q.top ?? q.to) - (r.top ?? r.to))) {
+    const top = pl.top ?? Math.max(pl.from ?? 0, pl.to ?? 0), x = (pl.minX + HALF) * k, z = (pl.minZ + HALF) * k, w = (pl.maxX - pl.minX) * k, d = (pl.maxZ - pl.minZ) * k;
+    mctx.globalAlpha = 0.16 + Math.min(top, 5) * 0.07;
+    mctx.fillStyle = pl.shape === 'floor' ? '#9fc4ff' : '#ffc27a';
+    mctx.fillRect(x, z, w, d);
+    mctx.globalAlpha = 0.55; mctx.strokeStyle = '#d7e6ff'; mctx.lineWidth = 1;
+    mctx.strokeRect(x + 0.5, z + 0.5, w - 1, d - 1);
+  }
+  mctx.globalAlpha = 1;
   for (const w of world.obstacles) {
     if (game.maze) {
       const long = Math.max(w.w, w.d) / 2 - 1, ax = w.w > w.d;
@@ -819,6 +835,7 @@ function render(dt, cam) {
   }
   updateParticles(dt);
   game.maze?.marker.userData.update?.(dt);
+  world.animate?.(performance.now() / 1000);
   if (cam) for (const p of players) if (p.ent) {
     p.rig.focusY = p.ent.floorY + (p.ent.dy - p.ent.floorY) * 0.4; // jumps lift the view only a little
     p.rig.update(dt, p.ent.pos, p.ent.vel, p.ent.char.yaw, world);

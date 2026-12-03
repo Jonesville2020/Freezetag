@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { LAYOUTS } from './maps.js';
-import { buildProp } from './props.js?v=render2';
+import { LAYOUTS } from './maps.js?v=arena1';
+import { buildProp } from './props.js?v=render3';
 import { buildMazeVisuals, grassTexture } from './maze-decor.js?v=maze2';
 import { STAND_H, makePlatform, platformHeight, blocksAt, groundHeight, ceilingAt, fits, STEP_UP } from './heightfield.js?v=trav1';
-import { buildPlatformMeshes } from './platform-meshes.js?v=trav1';
+import { buildPlatformMeshes } from './platform-meshes.js?v=trav2';
 import { cellStatus, buildNav, findPath } from './navgrid.js?v=trav1';
 
 export const SIZE = 64;
@@ -80,13 +80,29 @@ export class World {
     this.#buildBroadphase();
     this.group = new THREE.Group();
     this.wallMeshes = [];
+    this.animated = [];
     this.#buildMeshes();
-    if (this.platforms.length) this.group.add(buildPlatformMeshes(this.platforms, this.layout));
+    if (this.platforms.length) { const decks = buildPlatformMeshes(this.platforms, this.layout); this.#fadeDecks(decks); this.group.add(decks); }
     this.#buildNavGrid();
   }
 
+  // Overhead decks (walk-under) and tall towers fade like walls when they sit between the chase camera and the player.
+  #fadeDecks(group) {
+    group.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const m of group.children) {
+      box.setFromObject(m);
+      if (box.min.y < 1.5 && box.max.y < 3.5) continue;
+      m.material = Array.isArray(m.material) ? m.material.map((q) => q.clone()) : m.material.clone();
+      const mats = [].concat(m.material);
+      for (const q of mats) q.transparent = true;
+      m.userData = { ...m.userData, bounds: { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z }, h: box.max.y, fadeMats: mats };
+      this.wallMeshes.push(m);
+    }
+  }
+
   #buildMeshes() {
-    const L = this.layout;
+    const L = this.layout, indoor = L.theme === 'arena';
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(SIZE, SIZE),
       new THREE.MeshStandardMaterial({ color: L.floor, roughness: 0.95, map: L.maze ? grassTexture() : null }),
@@ -94,7 +110,7 @@ export class World {
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.group.add(floor);
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: L.maze ? 0x3f6a43 : 0x698b77, roughness: 1 }));
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: L.maze ? 0x3f6a43 : indoor ? 0x2b3350 : 0x698b77, roughness: 1 }));
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -0.02;
     outer.receiveShadow = true;
@@ -111,7 +127,7 @@ export class World {
       tileTransform.updateMatrix();
       tiles.setMatrixAt(tile++, tileTransform.matrix);
     }
-    if (!L.maze) this.group.add(tiles);
+    if (!L.maze && !indoor) this.group.add(tiles);
 
     const treeTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.45, 2.8, 8),
       new THREE.MeshStandardMaterial({ color: 0x826957, roughness: 1 }), 32);
@@ -127,7 +143,7 @@ export class World {
       tree.position.y = 3.6; tree.scale.set(1, 1.2, 1); tree.updateMatrix();
       treeCrowns.setMatrixAt(i, tree.matrix);
     }
-    if (L.theme !== 'harbor' && !L.maze) this.group.add(treeTrunks, treeCrowns);
+    if (L.theme !== 'harbor' && !indoor && !L.maze) this.group.add(treeTrunks, treeCrowns);
 
     // Decals sit a hair above the floor with a depth offset and are wide enough to survive minification, so they don't shimmer.
     const lineMat = new THREE.MeshBasicMaterial({
@@ -139,7 +155,7 @@ export class World {
       m.position.set(x, 0.01, z);
       this.group.add(m);
     };
-    if (!L.maze) {
+    if (indoor) { /* the court floor decor draws its own lines */ } else if (!L.maze) {
       for (let i = -HALF + 8; i < HALF; i += 8) { addLine(i, 0, 0.12, SIZE); addLine(0, i, SIZE, 0.12); }
       const ring = new THREE.Mesh(new THREE.RingGeometry(5.6, 5.8, 64), lineMat);
       ring.rotation.x = -Math.PI / 2;
@@ -198,6 +214,7 @@ export class World {
         obj.userData = { ...obj.userData, bounds: { minX: o.minX, maxX: o.maxX, minZ: o.minZ, maxZ: o.maxZ }, h: o.h, fadeMats: mats };
         this.wallMeshes.push(obj);
       }
+      if (obj.userData.animate) this.animated.push(obj);
       this.group.add(obj);
     }
     for (const [i, dec] of (this.layout.decor ?? []).entries()) {
@@ -210,6 +227,8 @@ export class World {
         if (Math.abs(Math.abs(dec.x) - hw - HALF) < 0.05) obj.position.x -= Math.sign(dec.x) * 0.04;
         if (Math.abs(Math.abs(dec.z) - hd - HALF) < 0.05) obj.position.z -= Math.sign(dec.z) * 0.04;
       }
+      if (obj.userData.animate) this.animated.push(obj);
+      if (obj.userData.fadeMats && obj.userData.bounds) this.wallMeshes.push(obj);
       this.group.add(obj);
     }
     // Perimeter walls are visual only; resolve() clamps to the arena bounds.
@@ -219,6 +238,9 @@ export class World {
     addWall(-HALF - t / 2, 0, t, SIZE, WALL_H + 0.6, true);
     addWall(HALF + t / 2, 0, t, SIZE, WALL_H + 0.6, true);
   }
+
+  // Drives prop animations (fountain shimmer, swings); t = seconds.
+  animate(t) { for (const o of this.animated) o.userData.animate(t); }
 
   #buildBroadphase() {
     this.cells = new Map();
