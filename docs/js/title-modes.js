@@ -9,13 +9,13 @@ export const MODES = [
   {
     id: 'freeze', kind: 'game', label: 'Freeze Tag', icon: '❄', title: 'Freeze Tag',
     blurb: 'Tag to freeze runners solid, or thaw your frozen friends.',
-    cam: { pos: [-1.2, 1.5, 9], look: [-4.1, 1.3, 3], fov: 34 },
+    cam: { pos: [-0.5, 3.4, 12], look: [-2.2, 1.0, 0.5], fov: 40 },
     mood: { skyTop: 0x6fb8f0, skyBottom: 0xe6f7ff, fog: 0xcdeaff, fogNear: 20, fogFar: 62, ground: 0x9fd9c8, hemiSky: 0xdcf2ff, hemiGround: 0x9fc7e0, hemi: 1.6, sun: 0xd4ecff, sunI: 1.9, rim: 0x7fd4ff, rimI: 1.5 },
   },
   {
     id: 'tag', kind: 'game', label: 'Timed Tag', icon: '⏱', title: 'Timed Tag',
     blurb: 'Five quick rounds. Whoever is IT the least wins.',
-    cam: { pos: [2.2, 1.8, 7.6], look: [6.2, 2.5, -3.5], fov: 36 },
+    cam: { pos: [9.5, 2.8, 11], look: [3.8, 1.6, -1.5], fov: 42 },
     mood: { skyTop: 0xff8c5a, skyBottom: 0xffdca0, fog: 0xffc995, fogNear: 22, fogFar: 64, ground: 0x9fc65a, hemiSky: 0xffe2b8, hemiGround: 0x9a8a4a, hemi: 1.35, sun: 0xff9a4d, sunI: 2.6, rim: 0xffb36b, rimI: 1.4 },
   },
   {

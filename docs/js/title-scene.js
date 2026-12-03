@@ -2,24 +2,27 @@ import { buildProp } from './props.js?v=render3';
 import { ROSTER_BY_ID } from './roster.js?v=avatar5';
 import { modeById, easeInOut, damp, lerpPose, lerpMood, fitFov, TRANSITION_SECONDS } from './title-modes.js?v=hub6';
 
-// Live 3D backdrop for the title screen: a sunny park where a red seeker chases runners round a
-// loop, tags one (ice burst) and a teammate thaws her, while another kid stays frozen in ice.
+// Live 3D backdrop for the title screen: a sunny park where one red, marked seeker chases runners
+// across the whole park; tagged kids freeze in ice and are thawed by friends, then re-frozen.
 // Uses its own renderer/canvas and only renders between start() and stop().
 
 const TAU = Math.PI * 2;
-const RING = { cx: -0.8, cz: -1.2, rx: 5.4, rz: 3.1 };
-const OMEGA = 1.15;
+// Play area (world x/z) the kids roam; wander paths are wide figure-8s across it.
+const BOUNDS = { x0: -9.5, x1: 11, z0: -7, z1: 7.5 };
+const WANDER = { cx: 0.8, cz: 0.2, ax: 9.2, az: 6 };
+const RUN_SPEED = 3.9, SEEK_SPEED = 4.7, SEEK_DASH = 6.6, MAX_FROZEN = 2;
+// Props to run round: [x, z, radius].
+const OBSTACLES = [
+  [-8.4, -4.6, 1.0], [8.8, -3.8, 1.0], [2.2, -8.6, 1.0], [-11, 4, 1.0], [9.6, 4.4, 1.3],
+  [-4.5, 4.8, 0.9], [-3, -6, 0.9], [-1.5, -1.5, 1.4], [1.4, -5.4, 1.0], [-8, 6, 0.9],
+  [6.5, 1.2, 0.9], [7, 5, 1.3], [5.2, -3.5, 1.6], [-6.2, -8.2, 1.6], [8.2, -9.4, 2],
+];
 const FROZEN_SPOT = [-4.7, 3.0];
 const PODIUM = [7, 5];
 const PODIUM_TOP = 0.59;
-const wrap = (a) => ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
 const ease = (t) => t * t * (3 - 2 * t);
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 const backOut = (t) => { const c = 1.9; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
-
-function ringPoint(theta, scale = 1) {
-  return [RING.cx + Math.cos(theta) * RING.rx * scale, RING.cz + Math.sin(theta) * RING.rz * scale];
-}
 
 function softSprite(THREE) {
   const c = document.createElement('canvas');
@@ -125,7 +128,9 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
   let renderer, scene, camera, raf = 0, running = false, disposed = false, ready = false, wantRun = false;
   let observer, last = 0, time = 0;
   const actors = {};
-  const sim = { state: 'run', st: 0, zoeTheta: 2.6, seekTheta: 1.6, maxPull: 0, maxTheta: 4.6, miaTheta: 5.6 };
+  const sim = { seeker: { pos: [-3, 5], vel: [0, 0], t: 0, pause: 0, dash: 0, chase: 0, target: null, reach: false } };
+  const runners = [];
+  let marker;
   const reduced = reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
   let sprite, sky, ringFx, dust, sparks, ambient, blocks = [], shadows = [];
   const modeProps = {};
@@ -260,13 +265,6 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), groundMat);
     ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
-    const path = new THREE.Mesh(new THREE.RingGeometry(0.74, 1.12, 64),
-      new THREE.MeshLambertMaterial({ color: 0xe6cf98, side: THREE.DoubleSide }));
-    path.rotation.x = -Math.PI / 2;
-    path.scale.set(RING.rx, RING.rz, 1);
-    path.rotation.z = 0;
-    path.position.set(RING.cx, 0.015, RING.cz);
-    scene.add(path);
 
     const hillMat = new THREE.MeshLambertMaterial({ color: 0x6cc268 });
     [[-26, -34, 16], [8, -42, 22], [34, -36, 15]].forEach(([x, z, r], i) => {
@@ -302,6 +300,8 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
       place('bush', -8.4, -4.6); place('bush', 8.8, -3.8); place('bush', 2.2, -8.6); place('bush', -11, 4);
       place('swingSet', 8.2, -9.4, { rot: 0 }); place('slide', -6.2, -8.2, { rot: 90 });
       place('bench', 9.6, 4.4, { rot: 90 });
+      place('tree', -4.5, 4.8, { h: 4.4 }); place('tree', -3, -6, { h: 4.2 }); place('tree', -8, 6, { h: 3.8 }); place('tree', 6.5, 1.2, { h: 3.6 });
+      place('bench', -1.5, -1.5, { rot: 0 }); place('bush', 1.4, -5.4);
     } catch (error) { console.warn('Title scene props skipped:', error); }
     // Maze Dash corner: a hedge corridor (the exit beam is added with the other showcase props).
     const hedgeStart = scene.children.length;
@@ -339,11 +339,33 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
       scene.add(avatar.group);
     }));
     if (disposed) return;
-    actors.kai.pos = [...FROZEN_SPOT];
+    const starts = { mia: [5, 1], max: [-2, -3], zoe: [8, -5], kai: FROZEN_SPOT };
+    ['mia', 'max', 'zoe', 'kai'].forEach((key, i) => {
+      runners.push({
+        key, pos: [...starts[key]], vel: [0, 0], state: key === 'kai' ? 'frozen' : 'run', t: 0, thaw: 0, hold: 0, hero: false,
+        phase: i * 1.7 + 0.4, w: 0.27 + i * 0.035, lag: i * 0.9, sx: 1 - i * 0.04, speed: 0.94 + i * 0.03, side: i % 2 ? 1 : -1,
+      });
+      const block = makeBlock();
+      block.userData = { actor: key, amt: 0 };
+      blocks.push(block);
+    });
     actors.kai.avatar.yaw = 0.55;
-    blocks = [makeBlock(), makeBlock()];
-    blocks[0].userData = { actor: 'kai', amt: 0 };
-    blocks[1].userData = { actor: 'zoe', amt: 0 };
+    marker = makeMarker();
+  }
+
+  function makeMarker() {
+    const group = new THREE.Group();
+    const add = (color, opacity, extra = {}) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, ...extra });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.05, 1.5, 40), add(0xff2a2a, 0.7));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06;
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.6, 4), new THREE.MeshBasicMaterial({ color: 0xff2a2a, fog: false }));
+    arrow.rotation.x = Math.PI;
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: sprite, color: 0xff3030, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.scale.setScalar(4.2); glow.position.y = 1.1;
+    group.add(ring, arrow, glow);
+    group.userData = { ring, arrow, glow };
+    scene.add(group);
+    return group;
   }
 
   function burst(x, z, count = 46) {
@@ -356,89 +378,179 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
     ringFx.userData.t = 0;
   }
 
-  const blockAmt = (name) => blocks.find((b) => b.userData.actor === name);
+  const blockOf = (key) => blocks.find((b) => b.userData.actor === key);
+
+  function resolveObstacles(p, v, pad) {
+    for (const [ox, oz, or] of OBSTACLES) {
+      const dx = p[0] - ox, dz = p[1] - oz, d = Math.hypot(dx, dz) || 0.001, min = or + pad;
+      if (d < min) { p[0] = ox + (dx / d) * min; p[1] = oz + (dz / d) * min; v[0] *= 0.5; v[1] *= 0.5; }
+    }
+    p[0] = Math.min(BOUNDS.x1, Math.max(BOUNDS.x0, p[0]));
+    p[1] = Math.min(BOUNDS.z1, Math.max(BOUNDS.z0, p[1]));
+  }
+
+  // Steering push away from props and park edges so kids curve round them rather than bump.
+  function avoidance(p) {
+    let ax = 0, az = 0;
+    for (const [ox, oz, or] of OBSTACLES) {
+      const dx = p[0] - ox, dz = p[1] - oz, d = Math.hypot(dx, dz) || 0.001, reach = or + 1.8;
+      if (d < reach) { const w = (reach - d) / 1.8; ax += (dx / d) * w; az += (dz / d) * w; }
+    }
+    const edge = 1.8;
+    ax += Math.max(0, (BOUNDS.x0 + edge - p[0]) / edge) - Math.max(0, (p[0] - BOUNDS.x1 + edge) / edge);
+    az += Math.max(0, (BOUNDS.z0 + edge - p[1]) / edge) - Math.max(0, (p[1] - BOUNDS.z1 + edge) / edge);
+    return [ax, az];
+  }
+
+  function steer(body, dirX, dirZ, speed, dt, pad) {
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const k = Math.min(1, dt * 6);
+    body.vel[0] += (dirX / len * speed - body.vel[0]) * k;
+    body.vel[1] += (dirZ / len * speed - body.vel[1]) * k;
+    body.pos[0] += body.vel[0] * dt; body.pos[1] += body.vel[1] * dt;
+    resolveObstacles(body.pos, body.vel, pad);
+  }
 
   function stepSim(dt) {
     time += dt;
-    const { seeker, mia, max, zoe, kai } = actors;
-    sim.st += dt;
-    const zoeState = { frozen: false, thaw: 0 };
-    const maxState = {};
-    const seekerState = {};
-    let zoeRun = false;
+    const { seeker } = actors;
+    const heroNow = show.id === 'characters';
+    if (show.t > 0.45) show.hero = heroNow;
+    const kaiRun = runners.find((r) => r.key === 'kai');
+    if (kaiRun && kaiRun.hero !== Boolean(show.hero)) {
+      kaiRun.hero = Boolean(show.hero);
+      if (!kaiRun.hero) { kaiRun.state = 'frozen'; kaiRun.pos = [...FROZEN_SPOT]; kaiRun.vel = [0, 0]; kaiRun.t = 0; kaiRun.thaw = 0; }
+    }
+    const live = runners.filter((r) => !r.hero);
+    const frozenList = live.filter((r) => r.state === 'frozen');
+    const S = sim.seeker;
+    S.t += dt; S.pause = Math.max(0, S.pause - dt); S.dash = Math.max(0, S.dash - dt);
 
-    // Runners advance round the loop; Zoe's loop position stops while she is frozen.
-    sim.miaTheta += OMEGA * dt;
-    sim.maxTheta += OMEGA * 1.03 * dt;
+    // Seeker: chase the nearest free runner, dash when a chase drags on, then pause after a tag.
+    const free = live.filter((r) => r.state === 'run');
+    let target = S.target && S.target.state === 'run' && !S.target.hero ? S.target : null;
+    if (!target || S.t > 2.2) {
+      let best = Infinity;
+      for (const r of free) { const d = Math.hypot(r.pos[0] - S.pos[0], r.pos[1] - S.pos[1]) + (r === S.target ? -1.5 : 0); if (d < best) { best = d; target = r; } }
+      if (target !== S.target) { S.target = target; S.chase = 0; }
+      S.t = 0;
+    }
+    let reach = false;
+    if (target) {
+      const dx = target.pos[0] - S.pos[0], dz = target.pos[1] - S.pos[1], d = Math.hypot(dx, dz);
+      S.chase += dt;
+      if (S.chase > 3.5 && S.dash <= 0 && d < 5.5) { S.dash = 0.8; S.chase = 0; }
+      if (S.pause <= 0) {
+        // Aim ahead of a fleeing runner, and arc round props.
+        const lead = Math.min(0.5, d / 8);
+        const [ax, az] = avoidance(S.pos);
+        steer(S, dx + target.vel[0] * lead + ax * 2.2 * d / (d + 3), dz + target.vel[1] * lead + az * 2.2 * d / (d + 3), S.dash > 0 ? SEEK_DASH : SEEK_SPEED * (frozenList.length >= MAX_FROZEN ? 0.5 : 1), dt, 0.45);
+        reach = d < 2.6;
+      } else { steer(S, 0, 0, 0, dt, 0.45); reach = true; }
+      if (d < 0.95 && S.pause <= 0 && target.state === 'run' && frozenList.length < MAX_FROZEN) {
+        target.state = 'frozen'; target.t = 0; target.thaw = 0; target.vel = [0, 0]; target.rescuer = null; target.rescuing = null; target.rescueT = 0;
+        burst(target.pos[0], target.pos[1]);
+        S.pause = 0.9; S.target = null; S.dash = 0;
+      }
+    } else steer(S, 0, 0, 0, dt, 0.45);
+    sim.seeker.reach = reach;
 
-    switch (sim.state) {
-      case 'run': case 'chase': {
-        zoeRun = true;
-        sim.zoeTheta += OMEGA * (sim.state === 'chase' ? 0.94 : 1) * dt;
-        const gap = wrap(sim.zoeTheta - sim.seekTheta);
-        const target = sim.state === 'chase' ? 0.1 : 0.85 + 0.15 * Math.sin(time * 1.4);
-        sim.seekTheta += Math.max(OMEGA * 0.3, OMEGA + 2.6 * (gap - target)) * dt;
-        if (sim.state === 'run' && sim.st > 4.5) { sim.state = 'chase'; sim.st = 0; }
-        else if (sim.state === 'chase' && (gap < 0.22 || sim.st > 3)) {
-          sim.state = 'frozen'; sim.st = 0;
-          const p = actors.zoe.pos;
-          burst(p[0], p[1]);
-          blockAmt('zoe').userData.t = 0;
+    // Rescue: a free runner far from the seeker sprints to the longest-frozen friend and thaws them.
+    for (const f of frozenList) {
+      f.t += dt;
+      if (f.rescuer && f.rescuer.state !== 'run') f.rescuer = null;
+      if (!f.rescuer && f.t > 1.5) {
+        let best = Infinity, pick = null;
+        for (const r of free) {
+          if (r.rescuing) continue;
+          const d = Math.hypot(r.pos[0] - f.pos[0], r.pos[1] - f.pos[1]);
+          const safe = Math.hypot(r.pos[0] - S.pos[0], r.pos[1] - S.pos[1]) > 2.5;
+          if (safe && d < best) { best = d; pick = r; }
         }
-        seekerState.reach = sim.state === 'chase' || Math.sin(time * 0.9) > 0.5;
-        break;
+        if (pick) { f.rescuer = pick; pick.rescuing = f; }
       }
-      case 'frozen': case 'thaw': case 'recover': {
-        sim.seekTheta += OMEGA * 1.12 * dt;
-        seekerState.reach = false;
-        if (sim.state === 'frozen') {
-          zoeState.frozen = true;
-          if (sim.st > 1.6) sim.maxPull = Math.min(1, sim.maxPull + dt / 1.5);
-          if (sim.maxPull >= 1) { sim.state = 'thaw'; sim.st = 0; }
-        } else if (sim.state === 'thaw') {
-          zoeState.frozen = true;
-          zoeState.thaw = clamp01(sim.st / 1.1);
-          maxState.reach = true;
-          if (sim.st > 1.1) {
-            sim.state = 'recover'; sim.st = 0;
-            const p = actors.zoe.pos;
-            burst(p[0], p[1], 36);
-          }
-        } else {
-          sim.maxPull = Math.max(0, sim.maxPull - dt / 1.4);
-          if (sim.st > 0.5 && !zoe.avatar.recovering && sim.maxPull <= 0) { sim.state = 'run'; sim.st = 0; }
-        }
-        break;
-      }
+      // Frozen friends melt free on their own if nobody gets there.
+      if (f.t > 14 && !f.rescuer) { f.state = 'run'; f.thaw = 0; burst(f.pos[0], f.pos[1], 30); f.hold = 0.5; }
     }
 
-    // Zoe: on the loop while running, otherwise pinned where she was tagged.
-    if (zoeRun) zoe.pos = ringPoint(sim.zoeTheta, 1);
-    mia.pos = ringPoint(sim.miaTheta, 1.04);
-    seeker.pos = ringPoint(sim.seekTheta, 0.9);
-    const ringMax = ringPoint(sim.maxTheta, 0.96);
-    const pull = ease(sim.maxPull);
-    max.pos = [ringMax[0] + (zoe.pos[0] + 1.25 - ringMax[0]) * pull, ringMax[1] + (zoe.pos[1] + 0.5 - ringMax[1]) * pull];
+    for (const r of live) {
+      r.hold = Math.max(0, (r.hold || 0) - dt);
+      if (r.state === 'frozen') { r.vel = [0, 0]; continue; }
+      if (r.hold > 0) { r.vel = [0, 0]; continue; }
+      const f = r.rescuing;
+      if (f && f.state !== 'frozen') r.rescuing = null;
+      const ph = r.phase + time * r.w;
+      let goalX = WANDER.cx + WANDER.ax * Math.sin(ph) * r.sx, goalZ = WANDER.cz + WANDER.az * Math.sin(ph * 2 + r.lag);
+      let speed = RUN_SPEED * r.speed;
+      let reaching = false;
+      if (r.rescuing) {
+        const fx = r.pos[0] - r.rescuing.pos[0], fz = r.pos[1] - r.rescuing.pos[1], fl = Math.hypot(fx, fz) || 1;
+        goalX = r.rescuing.pos[0] + fx / fl * 1.2; goalZ = r.rescuing.pos[1] + fz / fl * 1.2;
+        r.rescueT = (r.rescueT || 0) + dt;
+        if (r.rescueT > 7) { r.rescueT = 0; r.rescuing.rescuer = null; r.rescuing.t = 0; r.rescuing = null; r.hold = 0; continue; }
+        speed = RUN_SPEED * 1.05;
+        if (Math.hypot(r.pos[0] - r.rescuing.pos[0], r.pos[1] - r.rescuing.pos[1]) < 1.7) {
+          reaching = true; speed = 0; goalX = r.pos[0]; goalZ = r.pos[1];
+          r.rescuing.thaw = Math.min(1, r.rescuing.thaw + dt / 1.1);
+          if (r.rescuing.thaw >= 1) {
+            r.rescueT = 0;
+            const t = r.rescuing;
+            t.state = 'run'; t.thaw = 0; t.hold = 0.7;
+            burst(t.pos[0], t.pos[1], 36);
+            r.rescuing = null; r.rescueT = 0; r.hold = 0.4;
+          }
+        }
+      }
+      let dirX = goalX - r.pos[0], dirZ = goalZ - r.pos[1];
+      const dl = Math.hypot(dirX, dirZ) || 1;
+      dirX /= dl; dirZ /= dl;
+      // Flee and sidestep the seeker when close (and, while rescuing, only when really close).
+      const sx = r.pos[0] - S.pos[0], sz = r.pos[1] - S.pos[1], sd = Math.hypot(sx, sz) || 1;
+      const alarm = r.rescuing ? 2.2 : 6;
+      if (sd < alarm) {
+        const w = (alarm - sd) / alarm;
+        dirX += (sx / sd) * w * 3.2 + (-sz / sd) * r.side * w * 2.4;
+        dirZ += (sz / sd) * w * 3.2 + (sx / sd) * r.side * w * 2.4;
+        speed = Math.max(speed, RUN_SPEED * r.speed * 1.08);
+        if (sd < 2.6 && Math.random() < dt * 0.8) r.side = -r.side;
+      }
+      const [ax, az] = avoidance(r.pos);
+      dirX += ax * 2.4; dirZ += az * 2.4;
+      if (!reaching) steer(r, dirX, dirZ, speed, dt, 0.5); else steer(r, 0, 0, 0, dt, 0.5);
+      r.reaching = reaching;
+    }
 
-    // Kai is the frozen kid, except on the Characters tab where he thaws and poses on the podium.
-    if (show.t > 0.45) show.hero = show.id === 'characters';
-    kai.pos = show.hero ? PODIUM : FROZEN_SPOT;
-    kai.avatar.yaw = show.hero ? Math.atan2(4.4 - PODIUM[0], 8.2 - PODIUM[1]) + Math.sin(time * 0.7) * 0.5 : 0.55;
-    const hold = zoeState.frozen || sim.state === 'recover';
-    for (const [key, actor] of Object.entries(actors)) {
-      const [x, z] = actor.pos;
-      actor.avatar.group.position.set(x, key === 'kai' && show.hero ? PODIUM_TOP : 0, z);
+    // Kai is a runner too, except on the Characters tab where he thaws and poses on the podium.
+    for (const r of runners) {
+      if (r.hero) { r.pos = PODIUM; r.vel = [0, 0]; }
+    }
+    seeker.pos = S.pos;
+    const bodies = [[ 'seeker', seeker ], ...runners.map((r) => [r.key, actors[r.key]])];
+    for (const [key, actor] of bodies) {
+      const r = runners.find((q) => q.key === key);
+      const [x, z] = actor.pos = r ? r.pos : S.pos;
+      actor.avatar.group.position.set(x, r?.hero ? PODIUM_TOP : 0, z);
       let vx = 0, vz = 0;
       if (actor.prev && dt > 0) { vx = (x - actor.prev[0]) / dt; vz = (z - actor.prev[1]) / dt; }
       actor.prev = [x, z];
       let state = {};
-      if (key === 'kai') { vx = vz = 0; state = { frozen: !show.hero }; }
-      else if (key === 'zoe') { state = zoeState; if (hold) { vx = vz = 0; } }
-      else if (key === 'max') { state = maxState; if (sim.maxPull >= 1) vx = vz = 0; }
-      else if (key === 'seeker') state = seekerState;
+      if (r) {
+        if (r.hero) { vx = vz = 0; actor.avatar.yaw = Math.atan2(4.4 - PODIUM[0], 8.2 - PODIUM[1]) + Math.sin(time * 0.7) * 0.5; }
+        else if (r.state === 'frozen') { vx = vz = 0; state = { frozen: true, thaw: r.thaw }; }
+        else {
+          if (r.hold > 0) vx = vz = 0;
+          state = { reach: r.reaching };
+        }
+      } else state = { reach: sim.seeker.reach };
       actor.avatar.update(dt, { x: vx, z: vz }, state);
+      // Seeker leans into a lunge.
+      if (!r) {
+        const lean = sim.seeker.reach ? 0.28 : 0;
+        const m = actor.avatar.model;
+        m.rotation.x += (lean - m.rotation.x) * Math.min(1, dt * 10);
+      }
       actor.blob.position.x = x; actor.blob.position.z = z;
-      const speedy = Math.hypot(vx, vz) > 3 && key !== 'kai';
+      const speedy = Math.hypot(vx, vz) > 3 && !r?.hero;
       if (speedy && Math.random() < dt * 14) {
         dust.emit(x + (Math.random() - 0.5) * 0.4, 0.08, z + (Math.random() - 0.5) * 0.4,
           -vx * 0.08 + (Math.random() - 0.5) * 0.4, 0.5 + Math.random() * 0.5, -vz * 0.08 + (Math.random() - 0.5) * 0.4, 0.8 + Math.random() * 0.5, [0.86, 0.76, 0.52]);
@@ -446,9 +558,10 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
     }
 
     for (const block of blocks) {
-      const a = actors[block.userData.actor];
-      const frozen = (block.userData.actor === 'kai' && !show.hero) || (sim.state === 'frozen' || sim.state === 'thaw');
-      const shrink = block.userData.actor === 'zoe' && sim.state === 'thaw' ? 1 - ease(clamp01(sim.st / 1.1)) * 0.35 : 1;
+      const r = runners.find((q) => q.key === block.userData.actor);
+      const a = actors[r.key];
+      const frozen = !r.hero && r.state === 'frozen';
+      const shrink = 1 - ease(r.thaw || 0) * 0.35;
       block.userData.amt += ((frozen ? 1 : 0) - block.userData.amt) * Math.min(1, dt * (frozen ? 7 : 12));
       const amt = block.userData.amt;
       block.visible = amt > 0.02;
@@ -458,12 +571,21 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
       block.rotation.y = a.avatar.yaw * 0.2;
     }
 
+    // Seeker marker: pulsing red ground ring, glow and a bobbing arrow so IT is easy to spot.
+    const pulse = 0.5 + 0.5 * Math.sin(time * 5);
+    marker.position.set(S.pos[0], 0, S.pos[1]);
+    marker.userData.ring.scale.setScalar(1 + pulse * 0.18 + (reach ? 0.15 : 0));
+    marker.userData.ring.material.opacity = 0.55 + pulse * 0.3;
+    marker.userData.arrow.position.y = 2.55 + Math.sin(time * 4.5) * 0.12;
+    marker.userData.arrow.rotation.y = time * 2;
+    marker.userData.glow.material.opacity = 0.5 + pulse * 0.25;
+
     // Ambient sparkles orbit the ice and drift through the park.
     for (let i = 0; i < ambient.n; i++) {
       const j = i * 3;
       const twinkle = 0.5 + 0.5 * Math.sin(time * 3 + i * 1.7);
       if (i < 24) {
-        const block = i < 12 ? blocks[0] : blocks[1];
+        const block = blocks[Math.floor(i / 6)];
         const on = block && block.visible;
         const a = time * (0.6 + (i % 3) * 0.2) + i * 0.9;
         const r = 0.95 + (i % 4) * 0.16;
@@ -570,13 +692,14 @@ export function createTitleScene(container, { three: THREE, avatarFactory, reduc
 
   const api = {
     get running() { return running; },
-    get phase() { return sim.state; },
+    get phase() { return runners.some((r) => r.state === 'frozen') ? 'frozen' : 'run'; },
     // Steps the simulation without waiting for real time (used for stills and checks).
     advance(seconds) {
       if (!ready || disposed) return;
       for (let t = 0; t < seconds; t += 1 / 30) stepSim(1 / 30);
       renderOnce();
     },
+    get frozenCount() { return runners.filter((r) => !r.hero && r.state === 'frozen').length; },
     get mode() { return show.id; },
     // Switches the showcase tab; eased over ~0.9s, or an instant cut under reduced motion / `instant`.
     setMode(id, instant = false) {

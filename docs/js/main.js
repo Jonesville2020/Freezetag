@@ -12,6 +12,7 @@ import { Sfx } from './sfx.js?v=hub1';
 import { attachUiSounds } from './ui-sounds.js?v=hub1';
 import { matchIntensity } from './music.js?v=audio1';
 import { MenuController } from './menu-controller.js?v=hub1';
+import { initSetupUI } from './setup-ui.js?v=setup2';
 import { Navigator } from './nav.js?v=trav1';
 import { MAX_PLAYERS, keymapFor, playerRects, slotLabels, assignSlot, normalizeSlots } from './splitscreen.js?v=trav1';
 import { createMaze } from './maze-mode.js?v=maze2';
@@ -1035,7 +1036,7 @@ $('pause').addEventListener('click', () => pause(true));
 $('custom-play').addEventListener('click', () => {
   $('home').hidden = true;
   $('menu').hidden = false;
-  $('opt-mode').focus();
+  $('opt-mode').nextElementSibling?.querySelector('.on')?.focus();
 });
 $('setup-back').addEventListener('click', toHome);
 $('quick-play').addEventListener('click', () => {
@@ -1238,6 +1239,7 @@ for (const [id, act] of [['btn-jump', 'jump'], ['btn-slide', 'slide']]) $(id).ad
 attachUiSounds(sfx);
 applySettings();
 updateModeOptions();
+initSetupUI({ maps: LAYOUTS });
 updateAppearancePlayers();
 $('sound').addEventListener('click', (e) => {
   const on = sfx.toggle();
@@ -1284,8 +1286,8 @@ for (const [key, id] of [['music', 'music-volume'], ['effects', 'effects-volume'
   });
 }
 updateAudio();
-for (const event of ['pointerdown', 'keydown']) {
-  document.addEventListener(event, (e) => { if (!sfx.ctx || sfx.ctx.state !== 'running') sfx.unlock(e.isTrusted); });
+for (const event of ['pointerdown', 'touchend', 'click', 'keydown']) {
+  document.addEventListener(event, (e) => { if (!sfx.ctx || sfx.ctx.state !== 'running') sfx.unlock(e.isTrusted); }, { capture: true, passive: true });
 }
 $('fullscreen').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.();
@@ -1323,7 +1325,11 @@ const menuController = new MenuController({
 });
 
 for (const [i, l] of LAYOUTS.entries()) $('opt-map').add(new Option(l.name, i));
-for (const [k, l] of Object.entries(LEVELS)) $('opt-level').add(new Option(l.label, k, false, k === 'kid'));
+for (const [k, l] of Object.entries(LEVELS)) {
+  const o = new Option(l.label, k, false, k === 'kid');
+  o.dataset.label = l.label.replace('Playground ', '');
+  $('opt-level').add(o);
+}
 
 // Menu backdrop: preview the first arena.
 {

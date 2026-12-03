@@ -25,7 +25,25 @@ export class Sfx {
     this.lastClock = 0;
   }
 
+  // iOS mutes Web Audio while the ringer switch is on silent unless the page uses a "playback" audio session.
+  #playbackSession(gesture) {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    if (!gesture || this.silentEl || typeof Audio === 'undefined') return;
+    try {
+      const n = 4410, b = new Uint8Array(44 + n * 2), v = new DataView(b.buffer);
+      const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+      w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 44100, true); v.setUint32(28, 88200, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      w(36, 'data'); v.setUint32(40, n * 2, true);
+      const el = this.silentEl = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
+      el.loop = true; el.setAttribute('playsinline', '');
+      el.play().catch(() => { this.silentEl = null; });
+    } catch {}
+  }
+
   unlock(gesture = false) {
+    this.#playbackSession(gesture);
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) { this.report('Audio is not supported on this device.'); return; }
@@ -60,6 +78,13 @@ export class Sfx {
           else this.unlock();
         });
       }
+    }
+    if (gesture && this.ctx.state !== 'closed') {
+      try {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.ctx.createBuffer(1, 1, 22050);
+        src.connect(this.ctx.destination); src.start(0);
+      } catch {}
     }
     const hidden = typeof document !== 'undefined' && document.hidden;
     if (this.ctx.state === 'suspended' && (!this.resumePending || gesture) && !hidden) {

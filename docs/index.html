@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b1320">
 <title>Freeze Tag 3D</title>
-<link rel="stylesheet" href="style.css?v=hub6">
+<link rel="stylesheet" href="style.css?v=setup2">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
@@ -87,25 +87,44 @@
 </section>
 
 <section id="menu" class="card-wrap" hidden>
-  <form class="card" onsubmit="return false">
-    <span class="eyebrow">FREEZE TAG / 3D</span>
-    <h1>Hunt. Hide.<br><em>Freeze everyone.</em></h1>
-    <div class="grid">
-      <label>Game mode<select id="opt-mode"><option value="freeze">Freeze Tag</option><option value="tag">Timed Tag</option><option value="outbreak">Freeze Outbreak</option><option value="maze">Maze Dash</option></select></label>
-      <label>Players<select id="opt-players"><option value="1" selected>1 player</option><option value="2">2 · split screen</option><option value="3">3 · split screen</option><option value="4">4 · split screen</option></select></label>
-      <label>Play as<select id="opt-role"><option value="runner">Runner</option><option value="seeker">Seeker</option></select></label>
-      <label id="role2-label" hidden>Player 2 side<select id="opt-role2"><option value="runner">Runner</option><option value="seeker">Seeker</option></select></label>
-      <label id="role3-label" hidden>Player 3 side<select id="opt-role3"><option value="runner">Runner</option><option value="seeker">Seeker</option></select></label>
-      <label id="role4-label" hidden>Player 4 side<select id="opt-role4"><option value="runner">Runner</option><option value="seeker">Seeker</option></select></label>
-      <label>Arena<select id="opt-map"></select></label>
-      <label id="maze-size-label" hidden>Maze size<select id="opt-maze-size"><option value="5">Compact</option><option value="7" selected>Standard</option></select></label>
-      <label>Runners<select id="opt-runners"><option>4</option><option selected>6</option><option>10</option><option>14</option></select></label>
-      <label>Seekers<select id="opt-seekers"><option>1</option><option selected>2</option><option>3</option></select></label>
-      <label>Round time<select id="opt-duration"><option value="60">1 minute</option><option value="90">90 seconds</option><option value="120" selected>2 minutes</option><option value="180">3 minutes</option></select></label>
-      <label>CPU skill<select id="opt-level"></select></label>
-      <label class="solo-only">Movement<select id="opt-scheme"><option value="direct">Joystick · WASD · gamepad</option><option value="tap">Tap / click to move</option></select></label>
-      <label class="solo-only">Camera<select id="opt-camera"><option value="separate">Separate (you steer it)</option><option value="follow">Follows your character</option></select></label>
-    </div>
+  <form class="card setup" onsubmit="return false">
+    <header class="setup-head">
+      <button id="setup-back" type="button" class="setup-backbtn" aria-label="Back to home">‹ Back</button>
+      <div class="setup-title"><span class="eyebrow">FREEZE TAG / 3D</span><h1>Game setup</h1></div>
+    </header>
+    <div class="setup-body">
+    <section class="panel">
+      <h2 class="panel-h">Game mode</h2>
+      <div class="field"><select id="opt-mode" data-widget="cards" aria-label="Game mode">
+        <option value="freeze" data-icon="❄" data-desc="Tag runners solid. Thaw your friends." selected>Freeze Tag</option>
+        <option value="tag" data-icon="⏱" data-desc="Five rounds. Dodge being IT.">Timed Tag</option>
+        <option value="outbreak" data-icon="☣" data-desc="Rescue runners before it spreads.">Freeze Outbreak</option>
+        <option value="maze" data-icon="▦" data-desc="Find the exit. Outrun the monster.">Maze Dash</option>
+      </select></div>
+    </section>
+    <section class="panel">
+      <div class="field"><span class="f-label">Players</span><select id="opt-players" data-widget="seg" aria-label="Players"><option value="1" data-label="1" data-sub="solo" selected>1 player</option><option value="2" data-label="2" data-sub="split">2 · split screen</option><option value="3" data-label="3" data-sub="split">3 · split screen</option><option value="4" data-label="4" data-sub="split">4 · split screen</option></select></div>
+      <div class="field"><span class="f-label">Play as</span><select id="opt-role" data-widget="seg" aria-label="Play as"><option value="runner" data-icon="🏃">Runner</option><option value="seeker" data-icon="👹">Seeker</option></select></div>
+      <div class="field" id="role2-label" hidden><span class="f-label">Player 2 side</span><select id="opt-role2" data-widget="seg" aria-label="Player 2 side"><option value="runner" data-icon="🏃">Runner</option><option value="seeker" data-icon="👹">Seeker</option></select></div>
+      <div class="field" id="role3-label" hidden><span class="f-label">Player 3 side</span><select id="opt-role3" data-widget="seg" aria-label="Player 3 side"><option value="runner" data-icon="🏃">Runner</option><option value="seeker" data-icon="👹">Seeker</option></select></div>
+      <div class="field" id="role4-label" hidden><span class="f-label">Player 4 side</span><select id="opt-role4" data-widget="seg" aria-label="Player 4 side"><option value="runner" data-icon="🏃">Runner</option><option value="seeker" data-icon="👹">Seeker</option></select></div>
+    </section>
+    <section class="panel">
+      <div class="field field-map"><span class="f-label">Arena</span><select id="opt-map" data-widget="map" aria-label="Arena"></select></div>
+      <div class="field" id="maze-size-label" hidden><span class="f-label">Maze size</span><select id="opt-maze-size" data-widget="seg" aria-label="Maze size"><option value="5" data-label="Compact">Compact</option><option value="7" data-label="Standard" selected>Standard</option></select></div>
+    </section>
+    <section class="panel panel-row">
+      <div class="field"><span class="f-label">Runners</span><select id="opt-runners" data-widget="stepper" data-icon="🏃" aria-label="Runners"><option>4</option><option selected>6</option><option>10</option><option>14</option></select></div>
+      <div class="field"><span class="f-label">Seekers</span><select id="opt-seekers" data-widget="stepper" data-icon="👹" aria-label="Seekers"><option>1</option><option selected>2</option><option>3</option></select></div>
+    </section>
+    <section class="panel">
+      <div class="field"><span class="f-label">Round time</span><select id="opt-duration" data-widget="seg" aria-label="Round time"><option value="60" data-label="1:00">1 minute</option><option value="90" data-label="1:30">90 seconds</option><option value="120" data-label="2:00" selected>2 minutes</option><option value="180" data-label="3:00">3 minutes</option></select></div>
+      <div class="field"><span class="f-label">CPU skill</span><select id="opt-level" data-widget="seg" aria-label="CPU skill"></select></div>
+    </section>
+    <section class="panel solo-only">
+      <div class="field"><span class="f-label">Movement</span><select id="opt-scheme" data-widget="seg" aria-label="Movement"><option value="direct" data-label="Joystick" data-icon="🕹">Joystick · WASD · gamepad</option><option value="tap" data-label="Tap to move" data-icon="👆">Tap / click to move</option></select></div>
+      <div class="field"><span class="f-label">Camera</span><select id="opt-camera" data-widget="seg" aria-label="Camera"><option value="separate" data-label="You steer" data-icon="🎥">Separate (you steer it)</option><option value="follow" data-label="Follows you" data-icon="🎯">Follows your character</option></select></div>
+    </section>
     <div class="split-only" id="menu-split" hidden><p class="small">Each player has their own view. P1 uses WASD, P2 the arrow keys, P3/P4 controllers; any player can use touch on their own screen.</p></div>
     <details class="studio">
       <summary>Character studio <span>Pick a character or make your own</span></summary>
@@ -135,12 +154,17 @@
       </div>
       <p class="small">Looks are saved on this device for each player. Seekers always wear red, whatever their look.</p>
     </details>
-    <label class="check" id="rescue-option"><input type="checkbox" id="opt-rescue" checked><span>Runners can thaw frozen teammates (stay close for 1 second)</span></label>
-    <button id="start" class="primary">Enter the arena →</button>
-    <button id="setup-back" type="button" class="secondary">Back to home</button>
+    <section class="panel" id="rescue-option">
+      <label class="switch"><span class="switch-copy"><b>Thaw teammates</b><small>Runners can unfreeze friends by staying close for 1 second</small></span><input type="checkbox" id="opt-rescue" role="switch" checked></label>
+    </section>
     <p class="small avatar-status" role="status"></p>
     <p class="small" id="mode-help">Tag by touching. Move with WASD / arrows, left-thumb joystick or a gamepad. Rotate the camera by dragging, Q/E, or the right stick.</p>
     <p class="small">In tap / click mode, hold your finger in the direction you want to move; lift it to stop. Tap briefly to move to a spot.</p>
+    </div>
+    <footer class="setup-foot">
+      <div class="summary" id="setup-summary" aria-live="polite"></div>
+      <button id="start" class="primary">Enter the arena →</button>
+    </footer>
   </form>
 </section>
 
@@ -148,8 +172,8 @@
   <div class="card">
     <span class="eyebrow">TAKE A BREATHER</span><h1>Paused</h1>
     <div class="grid">
-      <label class="solo-only">Movement<select id="pause-scheme"><option value="direct">Joystick · WASD · gamepad</option><option value="tap">Tap / click to move</option></select></label>
-      <label class="solo-only">Camera<select id="pause-camera"><option value="separate">Separate (you steer it)</option><option value="follow">Follows your character</option></select></label>
+      <div class="field solo-only"><span class="f-label">Movement</span><select id="pause-scheme" data-widget="seg" aria-label="Movement"><option value="direct" data-label="Joystick" data-icon="🕹">Joystick · WASD · gamepad</option><option value="tap" data-label="Tap to move" data-icon="👆">Tap / click to move</option></select></div>
+      <div class="field solo-only"><span class="f-label">Camera</span><select id="pause-camera" data-widget="seg" aria-label="Camera"><option value="separate" data-label="You steer" data-icon="🎥">Separate (you steer it)</option><option value="follow" data-label="Follows you" data-icon="🎯">Follows your character</option></select></div>
     </div>
     <div class="split-only" id="pause-split" hidden></div>
     <div id="maze-give-ups" class="actions" hidden></div>
@@ -181,7 +205,7 @@
     <div class="actions"><button id="result-menu" class="secondary">Home menu</button><button id="next-round" class="primary" hidden>Next round →</button><button id="replay" class="primary">Play again →</button></div>
   </div>
 </section>
-<script type="module" src="js/main.js?v=hub6"></script>
-<script type="module" src="js/title-screen.js?v=hub6"></script>
+<script type="module" src="js/main.js?v=setup2"></script>
+<script type="module" src="js/title-screen.js?v=setup2"></script>
 </body>
 </html>
