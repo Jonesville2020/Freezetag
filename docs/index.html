@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b1320">
 <title>Freeze Tag 3D</title>
-<link rel="stylesheet" href="style.css?v=setup2">
+<link rel="stylesheet" href="style.css?v=camp1">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
@@ -41,6 +41,7 @@
     <p class="logo-tagline">Chase. Dodge. Freeze everyone!</p>
   </header>
   <nav class="title-menu" id="title-menu" aria-label="Main menu" hidden>
+    <button id="title-campaign" class="title-btn">Campaign</button>
     <button id="quick-play" class="title-btn">Quick play</button>
     <button id="custom-play" class="title-btn">Start</button>
     <button id="title-studio" class="title-btn">Characters</button>
@@ -54,19 +55,21 @@
     <p class="small avatar-status" role="status"></p>
   </div>
   <div class="title-dock" id="title-dock">
-    <section class="mode-card" id="mode-card" role="tabpanel" aria-labelledby="mode-card-title" data-mode="freeze">
+    <section class="mode-card" id="mode-card" role="tabpanel" aria-labelledby="mode-card-title" data-mode="campaign">
       <div class="mode-copy">
-        <h2 id="mode-card-title">Freeze Tag</h2>
-        <p id="mode-card-blurb">Tag to freeze runners solid, or thaw your frozen friends.</p>
+        <h2 id="mode-card-title">Campaign</h2>
+        <p id="mode-card-blurb">Clear levels, earn stars and unlock new worlds.</p>
       </div>
       <div class="mode-actions">
         <button id="mode-play" class="title-btn mode-play" type="button">Play</button>
+        <button id="mode-continue" class="mode-mini" type="button" hidden>Continue</button>
         <button id="mode-setup" class="mode-mini" type="button">Setup</button>
         <button id="mode-quick" class="mode-mini" type="button">Quick play</button>
       </div>
     </section>
     <div class="mode-rail" id="mode-rail" role="tablist" aria-label="Game modes">
-      <button class="mode-chip" role="tab" data-mode="freeze" data-ui="none" aria-selected="true"><i aria-hidden="true">❄</i><span>Freeze Tag</span></button>
+      <button class="mode-chip" role="tab" data-mode="campaign" data-ui="none" aria-selected="true"><i aria-hidden="true">🏆</i><span>Campaign</span></button>
+      <button class="mode-chip" role="tab" data-mode="freeze" data-ui="none" aria-selected="false"><i aria-hidden="true">❄</i><span>Freeze Tag</span></button>
       <button class="mode-chip" role="tab" data-mode="tag" data-ui="none" aria-selected="false"><i aria-hidden="true">⏱</i><span>Timed Tag</span></button>
       <button class="mode-chip" role="tab" data-mode="outbreak" data-ui="none" aria-selected="false"><i aria-hidden="true">☣</i><span>Freeze Outbreak</span></button>
       <button class="mode-chip" role="tab" data-mode="maze" data-ui="none" aria-selected="false"><i aria-hidden="true">▦</i><span>Maze Dash</span></button>
@@ -82,6 +85,28 @@
       <p><b>Characters</b><br>Animated character model supplied for this game; outfits, hair and colours are built in code.</p>
       <p><b>Engine</b><br>Made with <a href="https://threejs.org" target="_blank" rel="noopener">Three.js</a> (MIT licence).</p>
       <button id="credits-back" class="title-btn">Back</button>
+    </div>
+  </div>
+</section>
+
+<section id="campaign" class="camp" aria-label="Campaign level select" hidden>
+  <header class="camp-top">
+    <button id="camp-back" type="button" class="camp-backbtn" aria-label="Back to home">‹ Back</button>
+    <h1>Campaign</h1>
+    <div class="camp-total" id="camp-total" aria-live="polite">★ 0 / 240</div>
+  </header>
+  <div class="camp-scroll" id="camp-scroll"></div>
+  <footer class="camp-foot"><button id="camp-continue" type="button" class="title-btn camp-continue">Continue</button></footer>
+  <div id="camp-toast" class="camp-toast" role="status" aria-live="polite"></div>
+  <div id="camp-sheet" class="camp-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+    <div class="camp-card">
+      <span class="eyebrow" id="sheet-eyebrow"></span>
+      <h2 id="sheet-title"></h2>
+      <div class="camp-chips" id="sheet-chips"></div>
+      <ul class="camp-goals" id="sheet-goals"></ul>
+      <p class="camp-hint" id="sheet-hint"></p>
+      <div class="camp-best" id="sheet-best"></div>
+      <div class="camp-actions"><button id="sheet-close" type="button" class="mode-mini">Close</button><button id="sheet-play" type="button" class="title-btn mode-play">Play</button></div>
     </div>
   </div>
 </section>
@@ -171,6 +196,7 @@
 <section id="paused" class="card-dialog" hidden>
   <div class="card">
     <span class="eyebrow">TAKE A BREATHER</span><h1>Paused</h1>
+    <div id="pause-goals" class="camp-goals-box" hidden><h2 id="pause-goals-title"></h2><ul class="camp-goals" id="pause-goals-list"></ul></div>
     <div class="grid">
       <div class="field solo-only"><span class="f-label">Movement</span><select id="pause-scheme" data-widget="seg" aria-label="Movement"><option value="direct" data-label="Joystick" data-icon="🕹">Joystick · WASD · gamepad</option><option value="tap" data-label="Tap to move" data-icon="👆">Tap / click to move</option></select></div>
       <div class="field solo-only"><span class="f-label">Camera</span><select id="pause-camera" data-widget="seg" aria-label="Camera"><option value="separate" data-label="You steer" data-icon="🎥">Separate (you steer it)</option><option value="follow" data-label="Follows you" data-icon="🎯">Follows your character</option></select></div>
@@ -202,10 +228,15 @@
   <div class="card">
     <span class="eyebrow" id="result-tag">ROUND OVER</span><h1 id="result-title"></h1><p id="result-description"></p>
     <p class="small avatar-status" role="status"></p>
-    <div class="actions"><button id="result-menu" class="secondary">Home menu</button><button id="next-round" class="primary" hidden>Next round →</button><button id="replay" class="primary">Play again →</button></div>
+    <div id="camp-result" class="camp-result" hidden>
+      <div class="camp-result-stars" id="camp-result-stars" aria-hidden="true"></div>
+      <ul class="camp-goals" id="camp-result-goals"></ul>
+      <p class="small" id="camp-result-best"></p>
+    </div>
+    <div class="actions"><button id="result-menu" class="secondary">Home menu</button><button id="camp-select" class="secondary" hidden>Level select</button><button id="camp-next" class="primary" hidden>Next level →</button><button id="next-round" class="primary" hidden>Next round →</button><button id="replay" class="primary">Play again →</button></div>
   </div>
 </section>
-<script type="module" src="js/main.js?v=setup2"></script>
-<script type="module" src="js/title-screen.js?v=setup2"></script>
+<script type="module" src="js/main.js?v=camp1"></script>
+<script type="module" src="js/title-screen.js?v=camp1"></script>
 </body>
 </html>

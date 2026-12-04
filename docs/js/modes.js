@@ -4,9 +4,10 @@ export const SERIES_RULES = {
 };
 
 // Scores belong to player slots, not to the current seeker/runner role.
-export function createSeries(mode, entities) {
-  const rules = SERIES_RULES[mode];
-  if (!rules) throw new Error(`Unknown series mode: ${mode}`);
+// `override` ({ rounds, duration }) lets campaign levels use shorter series.
+export function createSeries(mode, entities, override = {}) {
+  const rules = { ...SERIES_RULES[mode], ...(override.rounds > 0 ? { rounds: override.rounds } : {}), ...(override.duration > 0 ? { duration: override.duration } : {}) };
+  if (!SERIES_RULES[mode]) throw new Error(`Unknown series mode: ${mode}`);
   return {
     mode,
     round: 1,

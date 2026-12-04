@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { MODES, MODE_IDS, modeById, easeInOut, damp, lerpPose, lerpHex, lerpMood, cycleIndex, swipeDirection, fitFov } from '../docs/js/title-modes.js';
 
 test('every title mode has a valid camera pose and lighting mood', () => {
-  assert.deepEqual(MODE_IDS, ['freeze', 'tag', 'outbreak', 'maze', 'characters', 'options', 'credits']);
+  assert.deepEqual(MODE_IDS, ['campaign', 'freeze', 'tag', 'outbreak', 'maze', 'characters', 'options', 'credits']);
   assert.equal(new Set(MODE_IDS).size, MODES.length);
   const moodKeys = Object.keys(MODES[0].mood).sort();
   for (const m of MODES) {
@@ -16,7 +16,7 @@ test('every title mode has a valid camera pose and lighting mood', () => {
     for (const [k, v] of Object.entries(m.mood)) assert.ok(Number.isFinite(v) && v >= 0 && (!/Top|Bottom|fog$|ground|Sky|Ground|sun$|rim$/.test(k) || v <= 0xffffff), `${m.id}.${k}`);
     assert.ok(m.mood.fogNear < m.mood.fogFar);
   }
-  assert.equal(modeById('nope').id, 'freeze');
+  assert.equal(modeById('nope').id, 'campaign');
 });
 
 test('easing hits its endpoints, is monotonic and clamps', () => {

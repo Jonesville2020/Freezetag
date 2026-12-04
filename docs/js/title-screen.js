@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Avatar, loadAvatar } from './avatar.js?v=avatar8';
-import { createTitleScene } from './title-scene.js?v=hub6';
-import { MODES, modeById, cycleIndex, swipeDirection } from './title-modes.js?v=hub6';
+import { createTitleScene } from './title-scene.js?v=camp1';
+import { MODES, modeById, cycleIndex, swipeDirection } from './title-modes.js?v=camp1';
+import { loadProgress, nextLevelId, totalStars, maxStars, levelById } from './campaign.js?v=camp1';
 
 const $ = (id) => document.getElementById(id);
 const home = $('home');
@@ -29,12 +30,18 @@ $('title-studio').addEventListener('click', () => {
   studio.querySelector('summary').focus();
 });
 
-const PLAY_LABEL = { characters: 'Customize', options: 'Open options', credits: 'Read credits' };
-const PANEL_ACTION = { characters: 'title-studio', options: 'home-settings', credits: 'title-credits' };
+const PLAY_LABEL = { campaign: 'Level map', characters: 'Customize', options: 'Open options', credits: 'Read credits' };
+const PANEL_ACTION = { campaign: 'title-campaign', characters: 'title-studio', options: 'home-settings', credits: 'title-credits' };
 let current = MODES[0].id;
 
 function haptic(ms) {
   try { navigator.vibrate?.(ms); } catch { /* unsupported or blocked */ }
+}
+
+function campaignBlurb() {
+  const progress = loadProgress(), next = nextLevelId(progress);
+  const stars = `★ ${totalStars(progress)}/${maxStars()}`;
+  return next ? `Next: level ${next}, ${levelById(next).name.replace(/^BOSS: /, 'Boss: ')} · ${stars}` : `Every level cleared! · ${stars}`;
 }
 
 function select(id, { user = false, direction = 1 } = {}) {
@@ -49,7 +56,8 @@ function select(id, { user = false, direction = 1 } = {}) {
   });
   card.dataset.mode = mode.id;
   $('mode-card-title').textContent = mode.title;
-  $('mode-card-blurb').textContent = mode.blurb;
+  $('mode-card-blurb').textContent = mode.id === 'campaign' ? campaignBlurb() : mode.blurb;
+  $('mode-continue').hidden = mode.id !== 'campaign';
   $('mode-play').textContent = PLAY_LABEL[mode.id] ?? 'Play';
   const game = mode.kind === 'game';
   $('mode-setup').hidden = !game;
@@ -161,7 +169,7 @@ document.addEventListener('keydown', (event) => {
 
 addEventListener('pagehide', (event) => { if (!event.persisted) scene.dispose(); });
 
-window.__titleHub = { select, step, get mode() { return current; } };
+window.__titleHub = { select, step, refresh: () => { if (current === 'campaign') $('mode-card-blurb').textContent = campaignBlurb(); }, get mode() { return current; } };
 select(current);
 scene.setMode(current, true);
 if (!home.hidden) $('mode-play').focus({ preventScroll: true });

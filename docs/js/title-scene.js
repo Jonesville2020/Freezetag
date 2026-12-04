@@ -1,6 +1,6 @@
 import { buildProp } from './props.js?v=render3';
 import { ROSTER_BY_ID } from './roster.js?v=avatar7';
-import { modeById, easeInOut, damp, lerpPose, lerpMood, fitFov, TRANSITION_SECONDS } from './title-modes.js?v=hub6';
+import { modeById, easeInOut, damp, lerpPose, lerpMood, fitFov, TRANSITION_SECONDS } from './title-modes.js?v=camp1';
 
 // Live 3D backdrop for the title screen: a sunny park where one red, marked seeker chases runners
 // across the whole park; tagged kids freeze in ice and are thawed by friends, then re-frozen.

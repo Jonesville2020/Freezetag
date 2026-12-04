@@ -8,7 +8,7 @@ import { NameTag } from './nametag.js?v=avatar7';
 import { ChaseCamera } from './camera.js?v=trav2';
 import { Input } from './input.js?v=trav1';
 import { Brain, LEVELS } from './ai.js?v=trav1';
-import { Sfx } from './sfx.js?v=hub1';
+import { Sfx } from './sfx.js?v=camp1';
 import { attachUiSounds } from './ui-sounds.js?v=hub1';
 import { matchIntensity } from './music.js?v=audio1';
 import { MenuController } from './menu-controller.js?v=hub1';
@@ -18,7 +18,9 @@ import { MAX_PLAYERS, keymapFor, playerRects, slotLabels, assignSlot, normalizeS
 import { createMaze } from './maze-mode.js?v=maze2';
 import { createExitMarker, MAZE_ATMOSPHERE } from './maze-decor.js?v=maze2';
 import { MazeMonster } from './maze-monster.js?v=monster1';
-import { createSeries, startSeriesRound, updateSeries, seriesTag, standings, seriesLeaders } from './modes.js';
+import { createSeries, startSeriesRound, updateSeries, seriesTag, standings, seriesLeaders } from './modes.js?v=camp1';
+import { createStats, evaluateLevel, levelConfig, levelById } from './campaign.js?v=camp1';
+import { initCampaignUI } from './campaign-ui.js?v=camp1';
 import { holdDirection } from './steering.js';
 import { applyAtmosphere } from './atmosphere.js?v=atmo1';
 import { initMotion, stepEntity, fixup, settle } from './traversal.js?v=trav1';
@@ -326,7 +328,11 @@ function startMatch(config, avatarAsset = null) {
   });
   game.player = humans[0];
 
-  if (mode === 'tag' || mode === 'outbreak') game.series = createSeries(mode, game.entities);
+  game.campaign = config.campaign ? levelById(config.campaign) : null;
+  game.stats = createStats();
+  game.campaignResult = null;
+  campaignUI.resetResult();
+  if (mode === 'tag' || mode === 'outbreak') game.series = createSeries(mode, game.entities, game.campaign ? { rounds: config.rounds, duration: config.duration } : {});
   if (game.maze) {
     const marker = createExitMarker(game.maze.exit);
     group.add(marker);
@@ -334,6 +340,7 @@ function startMatch(config, avatarAsset = null) {
     game.maze.monster = new MazeMonster(game.maze.start);
     game.maze.monster.onEvent = (kind, at) => {
       sfx.monster(kind, at);
+      if (kind === 'windup' && Math.hypot(at.x - game.player.pos.x, at.z - game.player.pos.z) < 3.5) game.stats.closeCalls++;
       if (kind === 'rumble') toast('The ground is rumbling… something is coming!', 2600);
     };
     group.add(game.maze.monster.group);
@@ -346,6 +353,8 @@ function startMatch(config, avatarAsset = null) {
   applySettings();
   $('menu').hidden = true;
   $('home').hidden = true;
+  campaignUI.closeSheet(false);
+  $('campaign').hidden = true;
   $('audio-settings').hidden = true;
   $('result').hidden = true;
   $('paused').hidden = true;
@@ -356,7 +365,12 @@ function startMatch(config, avatarAsset = null) {
     : mode === 'tag' ? 'Pass IT on contact. Lowest total IT time wins after 5 rounds.'
     : mode === 'outbreak' ? 'Survive the infection. Highest survival score wins after 3 rounds.'
     : humanSeeker ? 'Freeze every runner before time runs out.' : 'Stay unfrozen until the timer ends.';
-  toast(mode === 'maze' ? 'Find the exit before the monster catches you!' : humanSeeker ? 'Hunt them down!' : 'Hide! The seekers are coming.', 2400);
+  if (game.campaign) {
+    $('objective').textContent = `Level ${game.campaign.id} · ${game.campaign.stars[0].text}`;
+    campaignUI.showPauseGoals(game.campaign);
+  } else campaignUI.showPauseGoals(null);
+  $('pause-menu').textContent = game.campaign ? 'Level map' : 'Home menu';
+  toast(game.campaign ? `Level ${game.campaign.id}: ${game.campaign.name}` : mode === 'maze' ? 'Find the exit before the monster catches you!' : humanSeeker ? 'Hunt them down!' : 'Hide! The seekers are coming.', 2400);
   $('frozen-total').textContent = config.runners;
   $('give-up').hidden = mode !== 'maze' || count !== 1;
   $('next-round').hidden = true;
@@ -440,6 +454,7 @@ function step(dt) {
     game.time = Math.max(0, game.time - dt);
   }
   const locked = game.countdown > 0;
+  if (!locked) game.stats.elapsed += dt;
   if (!locked && game.series) {
     for (const event of updateSeries(game.series, entities, dt)) {
       if (event.type === 'infected') {
@@ -484,6 +499,10 @@ function step(dt) {
     if (e.sliding) {
       e.dust = (e.dust ?? 0) - dt;
       if (e.dust <= 0) { e.dust = 0.08; const seen = seenByAll(e); if (seen.some(Boolean)) burst(e.pos.x, e.pos.z, DUST[world.layout.theme] ?? 0xd9c7a6, seen, 2, e.y + 0.08); }
+    }
+    if (e === game.player && !locked && zoneTarget < 0.95) {
+      game.stats.hazardTime += dt;
+      if (!e.inZone) game.stats.hazardEntries++;
     }
     if (zoneTarget < 0.95 && !e.inZone) sfx.splash(e.pos);
     e.inZone = zoneTarget < 0.95;
@@ -534,6 +553,7 @@ function step(dt) {
         if (r.seeker || r.frozen || r.grace > 0) continue;
         if (dist(s, r) < TAG_RANGE - (r.sliding ? 0.2 : 0) && Math.abs(s.y - r.y) < 1.2 && !world.blocked(s.pos.x, s.pos.z, r.pos.x, r.pos.z, 0, 'tag', s.y, r.y)) {
           if (game.series && seriesTag(game.series, s, r)) {
+            noteTag(s, r);
             r.vel.x = r.vel.z = 0;
             updateRoleAppearance(s);
             updateRoleAppearance(r);
@@ -561,7 +581,13 @@ function step(dt) {
   else if (game.time <= 0) endMatch('runners');
 }
 
+function noteTag(by, r) {
+  if (r === game.player) game.stats.tagged++;
+  if (by === game.player) game.stats.tagsMade++;
+}
+
 function freeze(r, by) {
+  noteTag(by, r);
   r.frozen = true; r.thaw = 0; r.vel.x = r.vel.z = 0;
   const seen = seenByAll(r);
   if (seen.some(Boolean)) { burst(r.pos.x, r.pos.z, 0x9eefff, seen); sfx.tag(r.pos); sfx.freeze(r.pos); sfx.reaction('frozen', r.pos); }
@@ -577,6 +603,8 @@ function updateThaw(dt) {
     const camping = game.config.mode === 'outbreak' && game.entities.some((s) => s.seeker && dist(s, f) < THAW_RANGE && game.world.sees(s.pos, f.pos));
     f.campTime = camping ? (f.campTime || 0) + dt : 0;
     if (f.thaw >= 1 || f.campTime >= 3) {
+      const me = game.player;
+      if (f.thaw >= 1 && me && me !== f && !me.seeker && !me.frozen && dist(me, f) < THAW_RANGE && game.world.sees(me.pos, f.pos)) game.stats.thaws++;
       f.frozen = false; f.thaw = 0; f.infection = 0; f.grace = f.campTime >= 3 ? 5 : GRACE; f.campTime = 0;
       const seen = seenByAll(f);
       if (seen.some(Boolean)) { burst(f.pos.x, f.pos.z, 0xbdf3ff, seen, 40); sfx.thaw(f.pos); sfx.reaction('thaw', f.pos); }
@@ -599,6 +627,23 @@ function playerName(e) {
   return e.human && !/^P\d$/.test(e.name) && players.length > 1 ? `${e.name} (P${e.player.index + 1})` : e.name;
 }
 
+// Campaign: score the finished match, save progress and fill the result dialog (shown by revealResult).
+function finishCampaign() {
+  const level = game.campaign;
+  if (!level) return;
+  const res = evaluateLevel(level, game.stats);
+  const info = game.campaignResult = campaignUI.record(level, res);
+  campaignUI.renderResult(info);
+  $('result-tag').textContent = `CAMPAIGN · LEVEL ${level.id}`;
+  $('result-title').textContent = res.cleared ? `Level cleared! ${'★'.repeat(info.rec.best)}` : 'Level failed';
+  if (!res.cleared) $('result-description').textContent = `${$('result-description').textContent} Try again!`;
+}
+
+function revealResult() {
+  $('result').hidden = false;
+  if (game.campaignResult) campaignUI.popStars(game.campaignResult);
+}
+
 function endSeriesRound() {
   const series = game.series;
   game.state = 'ended';
@@ -613,7 +658,15 @@ function endSeriesRound() {
     `${playerName(game.entities.find((e) => e.id === entry.id))}: ${entry.score.toFixed(1)}s`).join(' · ');
   $('next-round').hidden = final;
   $('replay').hidden = !final;
-  $('result').hidden = false;
+  if (final) {
+    const me = game.player;
+    const mine = series.scores.get(me.id) ?? 0, scores = [...series.scores.values()];
+    // Campaign timed tag is cleared by finishing at or below the average IT time (someone is nearly always at 0s).
+    const won = game.campaign && series.mode === 'tag' ? mine <= scores.reduce((a, b) => a + b, 0) / scores.length + 1e-6 : winners.includes(me.id);
+    Object.assign(game.stats, { won, humanFrozen: me.frozen && !me.seeker, score: series.scores.get(me.id) ?? 0, finishTime: game.stats.elapsed });
+    finishCampaign();
+  }
+  revealResult();
   if (final) sfx.win(); else sfx.results();
 }
 
@@ -656,7 +709,10 @@ function endMaze() {
     `${playerName(e)}: ${e.escaped ? `${e.finishTime.toFixed(1)}s` : e.caught ? 'caught' : 'gave up'}`).join(' · ');
   $('next-round').hidden = true;
   $('replay').hidden = false;
-  $('result').hidden = false;
+  const me = game.player;
+  Object.assign(game.stats, { won: Boolean(me.escaped), finishTime: me.finishTime ?? 0 });
+  finishCampaign();
+  revealResult();
 }
 
 function giveUp(e) {
@@ -680,8 +736,11 @@ function endMatch(winner) {
   const freeNote = winner === 'runners' && free.length ? ` Still free: ${free.slice(0, 4).join(', ')}${free.length > 4 ? ` +${free.length - 4}` : ''}.` : '';
   const outcomes = players.length > 1 ? ` · ${players.map((p) => `P${p.index + 1} ${p.ent.seeker === (winner === 'seekers') ? 'wins' : 'loses'}`).join(' · ')}` : '';
   $('result-description').textContent = `${frozen}/${game.config.runners} runners frozen · ${Math.round(game.config.duration - game.time)}s played${outcomes}.${freeNote}`;
+  const me = game.player;
+  Object.assign(game.stats, { won, humanFrozen: me.frozen && !me.seeker, frozenAtEnd: frozen, finishTime: game.stats.elapsed });
+  finishCampaign();
   won ? sfx.win() : sfx.lose();
-  setTimeout(() => { if (game.state === 'ended') { $('result').hidden = false; } }, 1600);
+  setTimeout(() => { if (game.state === 'ended') revealResult(); }, 1600);
 }
 
 // ---- rendering / HUD -------------------------------------------------------------
@@ -950,7 +1009,7 @@ function frame(now) {
   else menuController.update(null, now);
   if (game.state === 'menu') {
     // The opaque title/setup screens cover the canvas, so skip rendering the arena behind them.
-    if (!$('home').hidden || !$('menu').hidden) return;
+    if (!$('home').hidden || !$('menu').hidden || !$('campaign').hidden) return;
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, innerWidth, innerHeight);
     renderer.render(scene, camera);
@@ -1027,9 +1086,17 @@ function setAvatarStatus(message) {
 }
 $('start').addEventListener('click', () => { sfx.unlock(); requestMatch(readConfig()); });
 $('replay').addEventListener('click', () => { sfx.unlock(); requestMatch(game.config); });
+const campaignUI = initCampaignUI({ sfx, play: (level) => { sfx.unlock(); requestMatch(levelConfig(level)); } });
+$('camp-next').addEventListener('click', () => {
+  const next = levelById((game.campaign?.id ?? 0) + 1);
+  if (next) { sfx.unlock(); requestMatch(levelConfig(next)); }
+});
+$('camp-select').addEventListener('click', () => {
+  toMenu();
+});
 $('next-round').addEventListener('click', nextSeriesRound);
 $('give-up').addEventListener('click', () => giveUp(game.player));
-$('result-menu').addEventListener('click', toMenu);
+$('result-menu').addEventListener('click', () => toMenu(false));
 $('pause-menu').addEventListener('click', toMenu);
 $('resume').addEventListener('click', () => pause(false));
 $('pause').addEventListener('click', () => pause(true));
@@ -1292,7 +1359,9 @@ for (const event of ['pointerdown', 'touchend', 'click', 'keydown']) {
 $('fullscreen').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.();
 });
-function toMenu() {
+function toMenu(toCampaignMap = true) {
+  const campaignId = toCampaignMap !== false ? game.campaign?.id : null;
+  game.campaign = null;
   matchRequest++;
   setAvatarStatus('');
   game.state = 'menu';
@@ -1300,7 +1369,9 @@ function toMenu() {
   applySettings();
   $('home').hidden = false; $('menu').hidden = true; $('result').hidden = true; $('paused').hidden = true; $('audio-settings').hidden = true;
   document.body.classList.remove('in-game', 'no-traversal');
+  window.__titleHub?.refresh?.();
   $('mode-play').focus();
+  if (campaignId) campaignUI.open(campaignId);
 }
 function toHome() {
   matchRequest++;
@@ -1312,13 +1383,14 @@ function toHome() {
 
 const menuController = new MenuController({
   root: () => !$('audio-settings').hidden ? $('audio-settings')
-    : game.state === 'menu' ? (!$('home').hidden ? $('home') : $('menu'))
+    : game.state === 'menu' ? (!$('campaign').hidden ? ($('camp-sheet').hidden ? $('campaign') : $('camp-sheet')) : !$('home').hidden ? $('home') : $('menu'))
     : game.state === 'paused' ? $('paused')
     : game.state === 'ended' && !$('result').hidden ? $('result') : null,
   back: () => {
     if (!$('audio-settings').hidden) closeAudioSettings();
     else if (game.state === 'paused') pause(false);
     else if (game.state === 'ended') toMenu();
+    else if (game.state === 'menu' && !$('campaign').hidden) campaignUI.back();
     else if (game.state === 'menu' && !$('menu').hidden) toHome();
   },
   activateAudio: () => { if (!sfx.ctx || sfx.ctx.state !== 'running') sfx.unlock(); },

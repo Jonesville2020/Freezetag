@@ -7,6 +7,12 @@ export const TRANSITION_SECONDS = 0.9;
 // cam: position / lookAt in world units and a vertical fov; mood: colours as 0xRRGGBB.
 export const MODES = [
   {
+    id: 'campaign', kind: 'panel', label: 'Campaign', icon: '🏆', title: 'Campaign',
+    blurb: 'Clear levels, earn stars and unlock new worlds.',
+    cam: { pos: [4.5, 3.0, 13], look: [1.5, 1.4, 0], fov: 38 },
+    mood: { skyTop: 0xffa94d, skyBottom: 0xfff0b8, fog: 0xffe2a8, fogNear: 22, fogFar: 66, ground: 0x9fd05a, hemiSky: 0xfff0c8, hemiGround: 0x9a9a4a, hemi: 1.5, sun: 0xffc860, sunI: 2.4, rim: 0xffe08a, rimI: 1.3 },
+  },
+  {
     id: 'freeze', kind: 'game', label: 'Freeze Tag', icon: '❄', title: 'Freeze Tag',
     blurb: 'Tag to freeze runners solid, or thaw your frozen friends.',
     cam: { pos: [-0.5, 3.4, 12], look: [-2.2, 1.0, 0.5], fov: 40 },
